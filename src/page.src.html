@@ -234,6 +234,16 @@ input[type="color"]{width:56px;height:46px;padding:2px;border:1px solid var(--li
       <div class="field"><label for="fillFall">Stand-in dots thin out: <span id="fillFallVal">like light</span></label><input type="range" id="fillFall" min="0" max="100" step="1" value="50" aria-describedby="fillFallHint"><p class="hint" id="fillFallHint">Left: even across the stage. Middle: the way light fades with distance. Right: close to the data.</p></div>
       <div class="field"><label for="fillDim">Stand-in dots get dimmer: <span id="fillDimVal">off</span></label><input type="range" id="fillDim" min="0" max="100" step="1" value="0" aria-describedby="fillDimHint"><p class="hint" id="fillDimHint">Left: all the same brightness. Middle: dimmer the way light fades.</p></div>
       <div class="field"><label for="fillShrink">Stand-in dots get smaller: <span id="fillShrinkVal">off</span></label><input type="range" id="fillShrink" min="0" max="100" step="1" value="0" aria-describedby="fillShrinkHint"><p class="hint" id="fillShrinkHint">Left: all the same size. Middle: half the size at twice the distance, as the eye sees far things.</p></div>
+      <div class="field">
+        <label for="anchorStyle">Anchor style</label>
+        <select id="anchorStyle">
+          <option value="plain">Plain: a ring and a dot</option>
+          <option value="star">Star: a slim ring with a glow and four faint rays</option>
+          <option value="flower">Flower: the ring has petals, the dot is the pollen</option>
+          <option value="orbit">Orbit: a thin ring with two small moons going round</option>
+        </select>
+      </div>
+      <label class="check"><input type="checkbox" id="anchorTint"> Anchor rings take their colour from the dots</label>
       <div class="field"><label for="fade">Fade between patterns: <span id="fadeVal">35</span>%</label><input type="range" id="fade" min="5" max="60" step="1" value="35"></div>
       <div class="field"><label for="turb">Turbulence: <span id="turbVal">60</span></label><input type="range" id="turb" min="0" max="100" step="1" value="60"></div>
       <button class="btn ghost small" id="btnLookReset" type="button" style="align-self:flex-start">Reset look</button>
@@ -384,6 +394,7 @@ details.settings .field{margin-top:12px}
       <li><strong>Full screen.</strong> The stage grows to the shape of the screen. The square with the four anchors stays in the middle, and the dust and stand-in dots carry on to every edge. Tap the screen to bring back the Close button.</li>
       <li><strong>Turbulence.</strong> A slow swirl that stirs the dust. The data dots barely move.</li>
       <li><strong>4 ring anchors</strong> in the corners. The scanner uses them to find the pattern and to undo camera tilt. When colour is on, the middle of each ring shows one of the 4 data colours.</li>
+      <li><strong>Anchor styles.</strong> The anchors can be dressed as a star, a flower or a ring with two moons, and their rings can take a colour from the dots. Every style keeps the three things the scanner looks for: a bright closed ring, a dark gap inside it, and a filled dot in the middle. Whatever is added is the same on opposite sides, so the middle of the shape stays exactly on the anchor's spot.</li>
       <li><strong>Softness and size.</strong> Decoration only.</li>
     </ul>
 

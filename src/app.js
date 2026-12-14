@@ -25,7 +25,7 @@
   var make = {
     mode: 'text', sender: null, fps: 8, palette: 'pollen', hold: false,
     position: true, colourOn: true, level: 1, prevDir: null, curDir: null, pos: true, colours: [[255, 90, 95], [255, 210, 63], [69, 255, 182], [77, 168, 255]],
-    t0: 0, idx: -1, prev: null, cur: null, mix: 1, step: 0.5, turb: reduceMotion ? 0 : 0.6, soft: 0.6, size: 1, dust: 1, dustGlow: 0.6, fade: 0.35, dustStyle: 'ink', dustWord: 'pollen', fill: true, fillAmt: 1, fillFall: 2, fillDim: 0, fillShrink: 0, time: 0, seqNow: 0,
+    t0: 0, idx: -1, prev: null, cur: null, mix: 1, step: 0.5, turb: reduceMotion ? 0 : 0.6, soft: 0.6, size: 1, dust: 1, dustGlow: 0.6, fade: 0.35, dustStyle: 'ink', dustWord: 'pollen', fill: true, fillAmt: 1, fillFall: 2, fillDim: 0, fillShrink: 0, anchorStyle: 'plain', anchorTint: false, time: 0, seqNow: 0,
     imgSource: null, imgFile: null, imgBytes: null, imgType: 2, large: false
   };
   var pcanvas = $('pattern'), pctx = pcanvas.getContext('2d');
@@ -573,15 +573,58 @@
     }
     ctx.globalAlpha = 1;
     if (st.fill) drawDecoys(ctx, U, c, st, cols, posOn, r0, sp, csp, X, Y, cur, mix);
-    ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = (F.A_OUT - F.A_GAP) * U;
     for (i = 0; i < 4; i++) {
-      u = c + U * P.ANCHORS[i][0]; v = c + U * P.ANCHORS[i][1];
-      ctx.beginPath(); ctx.arc(u, v, (F.A_OUT + F.A_GAP) / 2 * U, 0, TAU); ctx.stroke();
+      // The ring is white, or takes its colour from the dots: the anchor's own data colour, or a palette colour.
+      // It is lightened, because the scanner needs the ring to be bright whatever its hue.
+      var ring = [255, 255, 255];
+      if (st.anchorTint) { var base = cols ? cols[i] : palRgb(st.palette, i / 4 + st.time * 0.00003); ring = [Math.round(base[0] * 0.7 + 77), Math.round(base[1] * 0.7 + 77), Math.round(base[2] * 0.7 + 77)]; }
       // In colour mode the middle of anchor i shows data colour i. The scanner learns the colours from here.
-      ctx.fillStyle = cols ? 'rgb(' + cols[i].join(',') + ')' : '#FFFFFF';
-      ctx.beginPath(); ctx.arc(u, v, F.A_CORE * U, 0, TAU); ctx.fill();
+      drawAnchor(ctx, c + U * P.ANCHORS[i][0], c + U * P.ANCHORS[i][1], U, st.anchorStyle || 'plain', ring, cols ? 'rgb(' + cols[i].join(',') + ')' : '#FFFFFF', reduceMotion ? 0 : st.time, i);
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+  // ---------- Anchors ----------
+  // Draws one anchor at (u, v). The scanner needs three things from it, and every style keeps them: a bright closed
+  // ring, a dark gap inside the ring, and a filled dot in the middle. Everything added is the same on opposite sides,
+  // so the middle of the shape stays exactly on the anchor's spot, which is what the scanner measures from.
+  //   plain:  a ring and a dot
+  //   star:   a slimmer ring with a soft glow and four faint rays that breathe
+  //   flower: the ring's outer edge is eight petals, turning slowly. The dot is the pollen.
+  //   orbit:  a thin ring with two small moons opposite each other, travelling round it
+  function drawAnchor(ctx, u, v, U, style, ring, core, time, n) {
+    var css = 'rgb(' + ring.join(',') + ')', rgba = 'rgba(' + ring.join(',') + ',', OUT = F.A_OUT * U, GAP = F.A_GAP * U, q, a;
+    ctx.fillStyle = css; ctx.strokeStyle = css;
+    if (style === 'star') {
+      // The glow starts at the ring's outer edge, so it never lights the dark gap inside.
+      var gr = 0.2 * U, glow2 = ctx.createRadialGradient(u, v, OUT * 0.98, u, v, gr);
+      glow2.addColorStop(0, rgba + '0.3)'); glow2.addColorStop(1, rgba + '0)');
+      ctx.fillStyle = glow2; ctx.beginPath(); ctx.arc(u, v, gr, 0, TAU); ctx.arc(u, v, OUT * 0.98, 0, TAU, true); ctx.fill();
+      // Four rays, up, down, left and right, clear of the ring. They point along the stage's edges, away from the data.
+      var from = 0.137 * U, to = (0.25 + 0.03 * Math.sin(time / 900 + n * 1.7)) * U, wide = 0.011 * U;
+      for (q = 0; q < 4; q++) {
+        var dx = q === 0 ? 1 : q === 2 ? -1 : 0, dy = q === 1 ? 1 : q === 3 ? -1 : 0, ray = ctx.createLinearGradient(u + dx * from, v + dy * from, u + dx * to, v + dy * to);
+        ray.addColorStop(0, rgba + '0.5)'); ray.addColorStop(1, rgba + '0)');
+        ctx.fillStyle = ray; ctx.beginPath();
+        ctx.moveTo(u + dx * from - dy * wide, v + dy * from + dx * wide); ctx.lineTo(u + dx * to, v + dy * to); ctx.lineTo(u + dx * from + dy * wide, v + dy * from - dx * wide); ctx.fill();
+      }
+      ctx.lineWidth = OUT - 0.088 * U; ctx.beginPath(); ctx.arc(u, v, (OUT + 0.088 * U) / 2, 0, TAU); ctx.stroke();
+    } else if (style === 'flower') {
+      var turn = time * 0.00012 + n * 0.4;
+      ctx.beginPath();
+      for (q = 0; q <= 128; q++) { // the outer edge: eight petals, from 0.106 at the notches out to 0.13 at the tips
+        a = q / 128 * TAU; var pr = (0.106 + 0.024 * Math.pow(Math.abs(Math.cos(4 * (a - turn))), 0.6)) * U;
+        if (q) ctx.lineTo(u + pr * Math.cos(a), v + pr * Math.sin(a)); else ctx.moveTo(u + pr * Math.cos(a), v + pr * Math.sin(a));
+      }
+      ctx.closePath(); ctx.moveTo(u + GAP, v); ctx.arc(u, v, GAP, 0, TAU, true); // the inner edge stays a plain circle
+      ctx.fill();
+    } else if (style === 'orbit') {
+      var thin = 0.092 * U, mid = (OUT + thin) / 2, at = time * 0.0005 + n * 0.8;
+      ctx.lineWidth = OUT - thin; ctx.beginPath(); ctx.arc(u, v, mid, 0, TAU); ctx.stroke();
+      for (q = 0; q < 2; q++) { a = at + q * Math.PI; ctx.beginPath(); ctx.arc(u + mid * Math.cos(a), v + mid * Math.sin(a), 0.026 * U, 0, TAU); ctx.fill(); }
+    } else {
+      ctx.lineWidth = OUT - GAP; ctx.beginPath(); ctx.arc(u, v, (OUT + GAP) / 2, 0, TAU); ctx.stroke();
+    }
+    ctx.fillStyle = core; ctx.beginPath(); ctx.arc(u, v, F.A_CORE * U, 0, TAU); ctx.fill();
   }
   function isStatic() { return make.sender && make.sender.blocks === 1 && make.hold; }
   function advance(now) {
@@ -815,6 +858,9 @@
   $('dustStyle').value = make.dustStyle; $('dustWord').value = make.dustWord; $('dustWordBox').hidden = make.dustStyle !== 'sketch';
   $('dustStyle').addEventListener('change', function () { make.dustStyle = this.value; $('dustWordBox').hidden = this.value !== 'sketch'; });
   $('dustWord').addEventListener('input', function () { make.dustWord = this.value; });
+  $('anchorStyle').value = make.anchorStyle; $('anchorTint').checked = make.anchorTint;
+  $('anchorStyle').addEventListener('change', function () { make.anchorStyle = this.value; });
+  $('anchorTint').addEventListener('change', function () { make.anchorTint = this.checked; });
   $('fillStage').checked = make.fill;
   $('fillStage').addEventListener('change', function () { make.fill = this.checked; });
   // Three sliders say what happens to stand-in dots as they get further from the data: fewer, dimmer, smaller.
@@ -870,7 +916,7 @@
   $('btnSavePng').addEventListener('click', function () {
     if (!downloads || !make.cur) return;
     var c = document.createElement('canvas'); c.width = 1400; c.height = 1400;
-    drawPattern(c.getContext('2d'), 1400, { step: make.step, turb: make.turb, soft: make.soft, size: make.size, dust: make.dust, dustGlow: make.dustGlow, dustStyle: 'stardust', fill: make.fill, fillAmt: make.fillAmt, fillFall: make.fillFall, fillDim: make.fillDim, fillShrink: make.fillShrink, colours: make.active, pos: make.pos, prevDir: make.curDir, curDir: make.curDir, time: make.time, palette: make.palette, mix: 1, prev: make.cur, cur: make.cur });
+    drawPattern(c.getContext('2d'), 1400, { anchorStyle: make.anchorStyle, anchorTint: make.anchorTint, step: make.step, turb: make.turb, soft: make.soft, size: make.size, dust: make.dust, dustGlow: make.dustGlow, dustStyle: 'stardust', fill: make.fill, fillAmt: make.fillAmt, fillFall: make.fillFall, fillDim: make.fillDim, fillShrink: make.fillShrink, colours: make.active, pos: make.pos, prevDir: make.curDir, curDir: make.curDir, time: make.time, palette: make.palette, mix: 1, prev: make.cur, cur: make.cur });
     c.toBlob(function (blob) {
       downloads.save({ filename: 'pollen-pattern.png', data: blob }).then(function () { note($('saveNote'), 'Saved.'); })
         .catch(function (err) { note($('saveNote'), err && err.code === 'declined' ? '' : 'The picture could not be saved here.'); });
