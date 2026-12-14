@@ -642,6 +642,9 @@
     make.time = now;
   }
   function sizePattern() {
+    // Where the Make view starts on the page. The wide layout uses it to fit the pattern and the settings in the window.
+    var cols = document.querySelector('#view-make .cols');
+    if (cols && cols.offsetParent && !make.large) document.documentElement.style.setProperty('--make-top', Math.round(cols.getBoundingClientRect().top + (window.scrollY || 0)) + 'px');
     var cw = pcanvas.clientWidth || 360, ch = make.large ? pcanvas.clientHeight || cw : cw, dpr = Math.min(window.devicePixelRatio || 1, 3);
     // Keep the square between 360 and 1080 pixels. A full screen is held to about a million pixels so it stays smooth.
     var lo = Math.min(cw, ch), hi = Math.max(cw, ch), k = Math.min(Math.max(dpr, 360 / lo), 1080 / lo, Math.max(360 / lo, Math.sqrt(1.05e6 / (lo * hi))));
