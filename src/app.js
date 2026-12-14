@@ -1,0 +1,842 @@
+(function () {
+  'use strict';
+  var P = window.Pollen, F = P.F, TAU = Math.PI * 2, NS = F.CLOUD_DOTS;
+  var $ = function (id) { return document.getElementById(id); };
+  var NB = 12;
+  var PALETTES = {
+    pollen: [[255, 210, 63], [255, 159, 28], [255, 248, 225]],
+    tide: [[98, 240, 245], [157, 183, 255], [242, 251, 255]],
+    mist: [[255, 196, 214], [205, 190, 255], [190, 235, 255]],
+    plain: [[255, 255, 255], [255, 255, 255], [255, 255, 255]]
+  };
+  var reduceMotion = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  var current = 'make', downloads = null;
+
+  function fmtBytes(n) { return n < 1024 ? n + ' bytes' : n < 1048576 ? (n / 1024).toFixed(n < 10240 ? 2 : 1) + ' KB' : (n / 1048576).toFixed(2) + ' MB'; }
+  function fmtTime(s) {
+    if (s < 90) return s.toFixed(1) + ' s';
+    var m = Math.round(s / 60);
+    return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min';
+  }
+  function setPill(el, text, state) { el.textContent = text; if (state) el.setAttribute('data-state', state); else el.removeAttribute('data-state'); }
+  function note(el, text) { el.textContent = text; el.hidden = !text; }
+
+  // ================= MAKE =================
+  var make = {
+    mode: 'text', sender: null, fps: 8, palette: 'pollen', hold: true,
+    position: true, colourOn: true, level: 1, prevDir: null, curDir: null, pos: true, colours: [[255, 90, 95], [255, 210, 63], [69, 255, 182], [77, 168, 255]],
+    t0: 0, idx: -1, prev: null, cur: null, mix: 1, step: 0.5, turb: reduceMotion ? 0 : 0.6, soft: 0.6, size: 1, dust: 1, dustGlow: 0.6, fade: 0.35, time: 0, seqNow: 0,
+    imgSource: null, imgFile: null, imgBytes: null, imgType: 2, large: false
+  };
+  var pcanvas = $('pattern'), pctx = pcanvas.getContext('2d');
+  // Each particle keeps its colour, set by where it sits in the cloud, so colours tumble with it.
+  var bucketOf = new Uint8Array(NS), pos = { x: new Float32Array(NS), y: new Float32Array(NS), z: new Float32Array(NS) };
+  var mid = { x: new Float32Array(NS), y: new Float32Array(NS), z: new Float32Array(NS) };
+  (function () {
+    P.cloudProject(0, pos);
+    for (var i = 0; i < NS; i++) { var f = 0.5 + 0.33 * pos.x[i] + 0.21 * pos.y[i] + 0.12 * pos.z[i]; f -= Math.floor(f); bucketOf[i] = Math.floor(f * NB) % NB; }
+  })();
+  // A lit spare particle is only drawn bright where it is clear of every data dot.
+  var KEEP = 0.056, GN = Math.ceil(2.7 / KEEP) + 2, gHead = new Int16Array(GN * GN), gNext = new Int16Array(F.DOTS);
+  function clearSpares(st, k) {
+    var t = P.stepTable(k), i, j;
+    P.cloudProject(k + 0.5, mid);
+    gHead.fill(-1);
+    for (j = 0; j < F.DOTS; j++) { var g = Math.floor((t.x[j] + 1.35) / KEEP) * GN + Math.floor((t.y[j] + 1.35) / KEEP); gNext[j] = gHead[g]; gHead[g] = j; }
+    for (i = 0; i < NS; i++) {
+      if (st[i] !== 3) continue;
+      var cx = Math.floor((mid.x[i] + 1.35) / KEEP), cy = Math.floor((mid.y[i] + 1.35) / KEEP), ok = true;
+      for (var u = -1; u <= 1 && ok; u++) for (var v = -1; v <= 1 && ok; v++) {
+        for (j = gHead[(cx + u) * GN + cy + v]; j >= 0; j = gNext[j]) {
+          var dx = mid.x[i] - t.x[j], dy = mid.y[i] - t.y[j];
+          if (dx * dx + dy * dy < KEEP * KEEP) { ok = false; break; }
+        }
+      }
+      if (!ok) st[i] = 0;
+    }
+    return st;
+  }
+  // One particle picture. soft 0 is a hard shaded ball. soft 1 is a blob that fades out into a halo.
+  // The ball itself fills the middle of the picture; the halo reaches HALO times its radius.
+  var HALO = 1.8;
+  function ballSprite(rgb, soft, flat) {
+    var c = document.createElement('canvas'), n = 96, h = n / 2, r = h / HALO, x = c.getContext('2d');
+    c.width = c.height = n;
+    // flat: one pure colour all the way through, with no white highlight, so a camera can tell the colour.
+    var mid = rgb.join(','), lit = flat ? mid : rgb.map(function (v) { return Math.round(v + (255 - v) * 0.8); }).join(',');
+    var edge = rgb.map(function (v) { return Math.round(v * (flat ? 0.62 : 0.5)); }).join(',');
+    if (soft < 1) {
+      var g = flat ? x.createRadialGradient(h, h, r * 0.3, h, h, r) : x.createRadialGradient(h - r * 0.28, h - r * 0.32, r * 0.05, h, h, r);
+      g.addColorStop(0, 'rgb(' + lit + ')'); g.addColorStop(0.45, 'rgb(' + mid + ')'); g.addColorStop(1, 'rgb(' + edge + ')');
+      x.globalAlpha = 1 - 0.8 * soft; x.fillStyle = g; x.beginPath(); x.arc(h, h, r, 0, TAU); x.fill();
+    }
+    if (soft > 0) {
+      var s = x.createRadialGradient(h, h, 0, h, h, h);
+      s.addColorStop(0, 'rgba(' + lit + ',1)'); s.addColorStop(0.3, 'rgba(' + mid + ',0.96)'); s.addColorStop(1 / HALO, 'rgba(' + mid + ',0.42)'); s.addColorStop(1, 'rgba(' + mid + ',0)');
+      x.globalAlpha = soft; x.fillStyle = s; x.fillRect(0, 0, n, n);
+    }
+    return c;
+  }
+  var sprites = { key: '', balls: [], core: null };
+  function palRgb(name, phase) {
+    var st = PALETTES[name], s = (phase % 1) * 3, i = Math.floor(s) % 3, f = s - Math.floor(s), a = st[i], b = st[(i + 1) % 3];
+    return [Math.round(a[0] + (b[0] - a[0]) * f), Math.round(a[1] + (b[1] - a[1]) * f), Math.round(a[2] + (b[2] - a[2]) * f)];
+  }
+  function getSprites(palette, time, soft) {
+    var key = palette + ':' + Math.floor(time / 150) + ':' + soft;
+    if (key !== sprites.key) {
+      sprites.key = key; sprites.balls = [];
+      for (var b = 0; b < NB; b++) sprites.balls.push(ballSprite(palRgb(palette, b / NB + time * 0.00003), soft));
+    }
+    return sprites;
+  }
+  var colourSprites = { key: '', balls: [] };
+  function getColourSprites(colours, soft) {
+    var key = colours.join(';') + ':' + soft;
+    if (key !== colourSprites.key) { colourSprites.key = key; colourSprites.balls = colours.map(function (c) { return ballSprite(c, soft, true); }); }
+    return colourSprites.balls;
+  }
+  // Draws one frame of the pattern. S is the canvas size in pixels.
+  // st.step is how far the cloud has tumbled. st.prev and st.cur say what each particle is:
+  // 0 dust, 1 data dot unlit, 2 data dot lit, 3 spare particle lit, 4 to 7 data dot in colour 0 to 3.
+  // st.colours: the 4 data colours, when colour carries the data. They are also shown in the middle of the anchors.
+  // st.pos: position carries data. Then st.prevDir and st.curDir say which way each data dot is shifted (0 none, 1 to 4).
+  // st.turb (0 to 1) is the strength of the swirl that carries the dust around like smoke.
+  // Data dots are held almost still so the scanner can find them.
+  // st.soft, st.size, st.dust and st.dustGlow only change the look: soft edges, particle size, how much dust and how bright.
+  var DX = new Float32Array(NS), DY = new Float32Array(NS), PU = new Float32Array(NS), BK = new Uint8Array(NS), LV = new Float32Array(NS);
+  var LEVEL = [0, 0, 1, 0.7, 1, 1, 1, 1], LOOSE = [1, 0, 0, 0.12, 0, 0, 0, 0];
+  function drawPattern(ctx, S, st) {
+    var U = S / 2 / F.STAGE, c = S / 2, i, u, v, z, r, T = st.turb || 0, tt = st.time * 0.0004;
+    var soft = st.soft || 0, size = st.size || 1, dustN = Math.round((st.dust == null ? 1 : st.dust) * 100), glow = st.dustGlow == null ? 0.6 : st.dustGlow;
+    P.cloudProject(st.step, pos);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#0A1020';
+    ctx.fillRect(0, 0, S, S);
+    var cols = st === make ? make.active : st.colours || null, posOn = !!st.pos, pd = st.prevDir, cd = st.curDir, SH = F.POS_SHIFT, D = P.DIRS;
+    if (soft > 0 && !cols) { // a faint haze behind the cloud (left out in colour mode, where it would tint the dots)
+      var hz = ctx.createRadialGradient(c, c, 0, c, c, 1.25 * U);
+      hz.addColorStop(0, 'rgba(255,255,255,' + (0.07 * soft).toFixed(3) + ')'); hz.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = hz; ctx.fillRect(0, 0, S, S);
+    }
+    var prev = st.prev, cur = st.cur, mix = st.mix, X = pos.x, Y = pos.y, Z = pos.z, r0 = (posOn ? F.POS_DOT_R : F.DOT_R) * U * size;
+    for (i = 0; i < NS; i++) {
+      var x = X[i], y = Y[i], p = prev[i], q = cur[i];
+      LV[i] = LEVEL[p] + (LEVEL[q] - LEVEL[p]) * mix;
+      if (T > 0) {
+        var wx = x + 0.22 * Math.sin(3.1 * y + 1.1 * tt), wy = y + 0.22 * Math.sin(2.7 * x - 0.8 * tt);
+        var a = 2.1 * wx + 1.3 * wy + 0.7 * tt, b = -1.7 * wx + 2.6 * wy - 0.9 * tt + 1.3, e = 4.3 * wx - 3.1 * wy + 1.3 * tt + 4.1;
+        var ca = Math.cos(a), cb = Math.cos(b), ce = Math.cos(e);
+        var w = LOOSE[p] + (LOOSE[q] - LOOSE[p]) * mix, amp = T * ((posOn ? 0.0015 : 0.006) + 0.16 * w);
+        x += amp * 0.5 * (0.585 * ca + 0.78 * cb - 0.434 * ce);
+        y -= amp * 0.5 * (0.945 * ca - 0.51 * cb + 0.602 * ce);
+        PU[i] = 1 + T * (0.07 + 0.2 * w) * Math.sin(a + e);
+        BK[i] = Math.floor(((bucketOf[i] / NB + T * 0.45 * (0.5 + 0.5 * Math.sin(b + 0.8 * Math.sin(a)))) % 1) * NB) % NB;
+        // Keep drifting particles clear of the anchors.
+        if (x * x + y * y > 1.2) { var ax = Math.abs(x) - 1, ay = Math.abs(y) - 1; if (ax * ax + ay * ay < 0.045) { x = X[i]; y = Y[i]; } }
+      } else { PU[i] = 1; BK[i] = bucketOf[i]; }
+      if (posOn) { // a data dot slides from its old shifted place to its new one
+        var d0 = pd[i], d1 = cd[i];
+        if (d0 || d1) {
+          var sx0 = d0 ? D[d0 - 1][0] : 0, sy0 = d0 ? D[d0 - 1][1] : 0, sx1 = d1 ? D[d1 - 1][0] : 0, sy1 = d1 ? D[d1 - 1][1] : 0;
+          x += SH * (sx0 + (sx1 - sx0) * mix); y += SH * (sy0 + (sy1 - sy0) * mix);
+        }
+      }
+      DX[i] = c + U * x; DY[i] = c + U * y;
+    }
+    // Dust: every particle that is not a data dot, far ones dimmer than near ones. Kept tiny so it never reads as a lit dot.
+    for (var pass = 0; pass < 2; pass++) {
+      ctx.fillStyle = 'rgba(255,255,255,' + ((pass ? 0.7 : 0.33) * glow).toFixed(3) + ')';
+      ctx.beginPath();
+      for (i = 0; i < NS; i++) {
+        z = Z[i]; if ((z >= 0) !== !!pass) continue;
+        var data = cur[i] !== 0 && cur[i] !== 3;
+        if (!data && i % 100 >= dustN) continue;
+        u = DX[i]; v = DY[i]; r = r0 * (data ? 0.3 : 0.24) * P.sizeAt(z) * (data ? 1 : PU[i]);
+        if (data) continue; // data specks are drawn below at a fixed strength
+        ctx.moveTo(u + r, v); ctx.arc(u, v, r, 0, TAU);
+      }
+      ctx.fill();
+    }
+    // Unlit data dots: a small speck, always the same strength.
+    ctx.fillStyle = 'rgba(255,255,255,0.32)';
+    ctx.beginPath();
+    for (i = 0; i < NS; i++) {
+      if (cur[i] !== 1 && cur[i] !== 2) continue;
+      u = DX[i]; v = DY[i]; r = F.DOT_R * U * 0.3 * P.sizeAt(Z[i]);
+      ctx.moveTo(u + r, v); ctx.arc(u, v, r, 0, TAU);
+    }
+    ctx.fill();
+    // Lit particles: data dots at full strength, spares a little fainter.
+    var sp = cols ? null : getSprites(st.palette, st.time, soft), csp = cols ? getColourSprites(cols, soft) : null;
+    for (i = 0; i < NS; i++) {
+      var lv = LV[i];
+      if (lv <= 0.01) continue;
+      r = r0 * (0.3 + 0.7 * lv) * P.sizeAt(Z[i]) * PU[i] * HALO;
+      var al = lv >= 1 ? 1 : 0.3 + 0.7 * lv;
+      if (!cols) { ctx.globalAlpha = al; ctx.drawImage(sp.balls[BK[i]], DX[i] - r, DY[i] - r, r * 2, r * 2); continue; }
+      // Colour mode: a data dot shows its colour. When it changes colour, the old one fades out as the new one fades in.
+      var pk = prev[i], qk = cur[i], spare = csp[bucketOf[i] & 3];
+      var was = pk >= 4 ? csp[pk - 4] : pk === 3 ? spare : null, now = qk >= 4 ? csp[qk - 4] : qk === 3 ? spare : null;
+      if (was && now && was !== now && mix < 1) {
+        ctx.globalAlpha = al * (1 - mix); ctx.drawImage(was, DX[i] - r, DY[i] - r, r * 2, r * 2);
+        ctx.globalAlpha = al * mix; ctx.drawImage(now, DX[i] - r, DY[i] - r, r * 2, r * 2);
+      } else { ctx.globalAlpha = al; ctx.drawImage(now || was, DX[i] - r, DY[i] - r, r * 2, r * 2); }
+    }
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = (F.A_OUT - F.A_GAP) * U;
+    for (i = 0; i < 4; i++) {
+      u = c + U * P.ANCHORS[i][0]; v = c + U * P.ANCHORS[i][1];
+      ctx.beginPath(); ctx.arc(u, v, (F.A_OUT + F.A_GAP) / 2 * U, 0, TAU); ctx.stroke();
+      // In colour mode the middle of anchor i shows data colour i. The scanner learns the colours from here.
+      ctx.fillStyle = cols ? 'rgb(' + cols[i].join(',') + ')' : '#FFFFFF';
+      ctx.beginPath(); ctx.arc(u, v, F.A_CORE * U, 0, TAU); ctx.fill();
+    }
+  }
+  function isStatic() { return make.sender && make.sender.blocks === 1 && make.hold; }
+  function advance(now) {
+    var stat = isStatic(), period = 1000 / make.fps, t = now - make.t0;
+    var idx = stat ? 0 : Math.max(0, Math.floor(t / period)) % 8388608;
+    if (idx !== make.idx || !make.cur) {
+      var frame = make.sender.frame(idx), st = P.cloudStates(frame, idx);
+      clearSpares(st.kind, frame.k);
+      make.prev = make.cur || st.kind; make.cur = st.kind; make.prevDir = make.curDir || st.dir; make.curDir = st.dir; make.idx = idx; make.seqNow = idx;
+      $('frameInfo').textContent = stat ? 'one pattern, no changes' : 'frame ' + idx;
+    }
+    make.mix = stat || reduceMotion ? 1 : Math.min(1, (t - idx * period) / (period * Math.max(0.05, make.fade)));
+    // The cloud tumbles one step for each frame, smoothly.
+    make.step = stat ? 0.5 : (idx % F.STEPS) + (t - idx * period) / period;
+    make.time = now;
+  }
+  function sizePattern() {
+    var css = pcanvas.clientWidth || 360, dpr = Math.min(window.devicePixelRatio || 1, 3);
+    var S = Math.max(360, Math.min(1080, Math.round(css * dpr)));
+    if (pcanvas.width !== S) { pcanvas.width = S; pcanvas.height = S; }
+  }
+  // Message bytes carried by one frame with the current settings: one packet per layer in use.
+  function frameBytes() { var k = P.kindsFor(make.position, make.colourOn); return P.spec(k[0], make.level).BLOCK * k.length; }
+  function updateFacts() {
+    var s = make.sender; if (!s) return;
+    var K = s.blocks, stat = isStatic();
+    $('factSize').textContent = fmtBytes(s.len);
+    $('factBlocks').textContent = K;
+    var secs = (K * 1.05 / s.specs.length + s.groups) / make.fps;
+    $('repairNote').textContent = s.block + ' message bytes in each packet, ' + s.specs[0].NSYM + ' repair bytes. About ' + Math.round(frameBytes() * make.fps) + ' bytes a second at this speed.';
+    $('factTime').textContent = K === 1 ? 'one frame' : fmtTime(secs);
+    note($('longNote'), K > 1 && secs > 120 ? 'This is a long transfer. The scanner must watch the pattern for the whole time. Raise the speed or pick a smaller size to shorten it.' : '');
+    $('holdRow').hidden = K !== 1;
+    setPill($('modePill'), stat ? 'Static' : 'Animated', stat ? 'good' : 'busy');
+    $('btnSavePng').hidden = !(stat && downloads);
+  }
+  function rebuild() {
+    var bytes;
+    if (make.mode === 'text') bytes = P.packMessage(P.TYPE_TEXT, new TextEncoder().encode($('msgText').value));
+    else { if (!make.imgBytes) return; bytes = P.packMessage(make.imgType, make.imgBytes); }
+    if (bytes.length > F.MAX_BYTES) {
+      note($('makeError'), 'This is too large to send. The limit is 16 MB and this is ' + fmtBytes(bytes.length) + '. Pick a smaller size.');
+      return;
+    }
+    note($('makeError'), '');
+    make.sender = new P.Sender(bytes, { position: make.position, colour: make.colourOn, level: make.level });
+    make.active = make.colourOn ? make.colours : null; make.pos = make.position;
+    make.cur = null; make.curDir = null; make.idx = -1; make.t0 = performance.now();
+    updateFacts();
+  }
+  var rebuildTimer = 0;
+  function rebuildSoon() { clearTimeout(rebuildTimer); rebuildTimer = setTimeout(rebuild, 200); }
+
+  function dataUrlBytes(u) {
+    var bin = atob(u.slice(u.indexOf(',') + 1)), out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function samplePicture() {
+    var c = document.createElement('canvas'); c.width = 256; c.height = 192;
+    var x = c.getContext('2d'), g = x.createLinearGradient(0, 0, 0, 192);
+    g.addColorStop(0, '#12224A'); g.addColorStop(0.6, '#F29E4C'); g.addColorStop(1, '#F7D58B');
+    x.fillStyle = g; x.fillRect(0, 0, 256, 192);
+    x.fillStyle = '#FFE9A8'; x.beginPath(); x.arc(176, 104, 30, 0, TAU); x.fill();
+    x.fillStyle = '#1E3A5F'; x.beginPath(); x.moveTo(0, 150); x.quadraticCurveTo(70, 96, 140, 146); x.quadraticCurveTo(200, 112, 256, 140); x.lineTo(256, 192); x.lineTo(0, 192); x.fill();
+    x.fillStyle = '#0F2238'; x.beginPath(); x.moveTo(0, 172); x.quadraticCurveTo(90, 138, 170, 170); x.quadraticCurveTo(220, 158, 256, 172); x.lineTo(256, 192); x.lineTo(0, 192); x.fill();
+    return c;
+  }
+  var previewUrl = null, fitToken = 0, webpOK = null;
+  function canWebp() {
+    if (webpOK === null) {
+      try { var c = document.createElement('canvas'); c.width = c.height = 2; webpOK = c.toDataURL('image/webp').indexOf('data:image/webp') === 0; } catch (e) { webpOK = false; }
+    }
+    return webpOK;
+  }
+  function showPicture(bytes, mime, text) {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    $('imgPreview').src = previewUrl;
+    $('imgNote').textContent = text;
+    rebuild();
+  }
+  // Finds the largest, most detailed version of the picture that fits in `budget` bytes.
+  async function fitPicture(src, sw, sh, budget, token) {
+    var longest = Math.max(sw, sh), canvases = {}, mime = canWebp() ? 'image/webp' : 'image/jpeg';
+    function enc(side, q) {
+      var c = canvases[side];
+      if (!c) {
+        var s = Math.min(1, side / longest);
+        c = canvases[side] = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(sw * s)); c.height = Math.max(1, Math.round(sh * s));
+        var x = c.getContext('2d'); x.fillStyle = '#FFFFFF'; x.fillRect(0, 0, c.width, c.height); x.drawImage(src, 0, 0, c.width, c.height);
+      }
+      return new Promise(function (res) {
+        c.toBlob(function (b) {
+          if (b) res({ bytes: null, blob: b, size: b.size, w: c.width, h: c.height, mime: b.type || mime });
+          else { var d = dataUrlBytes(c.toDataURL('image/jpeg', q)); res({ bytes: d, blob: null, size: d.length, w: c.width, h: c.height, mime: 'image/jpeg' }); }
+        }, mime, q);
+      });
+    }
+    if (!budget) return enc(96, 0.5);
+    var first = Math.min(longest, 2048);
+    var sides = [first].concat([1600, 1280, 1024, 800, 640, 512, 384, 256, 192, 128, 96, 64].filter(function (v) { return v < first; }));
+    var i = 0, r = await enc(sides[0], 0.6);
+    if (token !== fitToken) return null;
+    if (r.size > budget) { var est = sides[0] * Math.sqrt(budget / r.size) * 0.95; while (i < sides.length - 1 && sides[i] > est) i++; }
+    for (;;) {
+      var lo = 0.3, hi = 0.92, best = null;
+      for (var k = 0; k < 5; k++) {
+        var q = (lo + hi) / 2;
+        r = await enc(sides[i], q);
+        if (token !== fitToken) return null;
+        if (r.size <= budget) { best = r; lo = q; } else hi = q;
+      }
+      if (best) return best;
+      if (i >= sides.length - 1) return enc(sides[i], 0.3);
+      i++;
+    }
+  }
+  function refreshImage() {
+    var src = make.imgSource; if (!src) return;
+    var token = ++fitToken, sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height, plan = $('imgPlan').value;
+    if (plan === 'orig') { // the exact bytes, with the file's name and type
+      var f = make.imgFile || { name: 'sample-picture.png', type: 'image/png', bytes: dataUrlBytes(src.toDataURL('image/png')) };
+      make.imgType = P.TYPE_FILE; make.imgBytes = P.packFile(f.name, f.type, f.bytes);
+      showPicture(f.bytes, f.type, 'Sent untouched: ' + sw + ' by ' + sh + ' pixels, ' + (f.type.replace('image/', '').toUpperCase() || 'file') + ', ' + fmtBytes(f.bytes.length) + '. The receiver gets the exact file.');
+      return;
+    }
+    var budget = plan === 'tiny' ? 0 : Math.max(600, Math.floor(+plan * make.fps * frameBytes() / 1.06) - 80);
+    $('imgNote').textContent = 'Fitting the picture to the time.';
+    fitPicture(src, sw, sh, budget, token).then(function (r) {
+      if (!r || token !== fitToken) return null;
+      return (r.bytes ? Promise.resolve(r.bytes) : r.blob.arrayBuffer().then(function (b) { return new Uint8Array(b); })).then(function (bytes) {
+        if (token !== fitToken) return;
+        make.imgType = P.TYPE_IMAGE; make.imgBytes = bytes;
+        var shrunk = r.w < sw ? 'Shrunk from ' + sw + ' by ' + sh + ' to ' : 'Sent at full size, ';
+        showPicture(bytes, r.mime, shrunk + r.w + ' by ' + r.h + ' pixels, ' + r.mime.replace('image/', '').toUpperCase() + ', ' + fmtBytes(bytes.length) + '.');
+      });
+    }).catch(function () { note($('makeError'), 'The picture could not be prepared. Try another picture.'); });
+  }
+  var refitTimer = 0;
+  function refitSoon() { clearTimeout(refitTimer); refitTimer = setTimeout(function () { if (make.mode === 'image' && /^\d+$/.test($('imgPlan').value)) refreshImage(); }, 400); }
+  function setMode(mode) {
+    make.mode = mode;
+    $('typeText').setAttribute('aria-pressed', mode === 'text');
+    $('typeImage').setAttribute('aria-pressed', mode === 'image');
+    $('textBox').hidden = mode !== 'text';
+    $('imageBox').hidden = mode !== 'image';
+    if (mode === 'image') { if (!make.imgSource) make.imgSource = samplePicture(); refreshImage(); } else rebuild();
+  }
+  $('typeText').addEventListener('click', function () { setMode('text'); });
+  $('typeImage').addEventListener('click', function () { setMode('image'); });
+  $('msgText').addEventListener('input', rebuildSoon);
+  $('imgPlan').addEventListener('change', refreshImage);
+  $('fileImage').addEventListener('change', function (e) {
+    var f = e.target.files && e.target.files[0]; if (!f) return;
+    var img = new Image(), url = URL.createObjectURL(f);
+    img.onload = function () {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var bytes = new Uint8Array(reader.result);
+        make.imgSource = img; make.imgFile = { name: f.name || 'picture', type: f.type || P.sniffImage(bytes), bytes: bytes };
+        $('imgName').textContent = f.name || 'Your picture'; note($('makeError'), ''); refreshImage();
+      };
+      reader.onerror = function () { note($('makeError'), 'That file could not be read. Try choosing it again.'); };
+      reader.readAsArrayBuffer(f);
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); note($('makeError'), 'That file could not be opened as a picture. Try a JPEG or PNG.'); };
+    img.src = url; e.target.value = '';
+  });
+  $('speed').addEventListener('input', function () {
+    make.fps = +this.value; $('speedVal').textContent = this.value;
+    make.t0 = performance.now() - Math.max(0, make.idx) * (1000 / make.fps); updateFacts(); refitSoon();
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.swatch[data-pal]'), function (b) {
+    b.addEventListener('click', function () {
+      make.palette = b.getAttribute('data-pal');
+      Array.prototype.forEach.call(document.querySelectorAll('.swatch[data-pal]'), function (o) { o.setAttribute('aria-pressed', o === b); });
+    });
+  });
+  // What carries the data: brightness (1 bit a dot) or colour (2 bits a dot), and which 4 colours.
+  function hex(c) { return '#' + c.map(function (v) { return ('0' + v.toString(16)).slice(-2); }).join(''); }
+  function brighten(h) { // any picked colour is scaled up so its strongest channel is full: the scanner needs bright dots
+    var c = [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)], m = Math.max(c[0], c[1], c[2]);
+    return m ? c.map(function (v) { return Math.round(v * 255 / m); }) : [255, 255, 255];
+  }
+  function mixOf(c) { var s = c[0] + c[1] + c[2]; return [c[0] / s, c[1] / s, c[2] / s]; }
+  function checkColours() {
+    var worst = 9, pair = '';
+    for (var a = 0; a < 4; a++) for (var b = a + 1; b < 4; b++) {
+      var p = mixOf(make.colours[a]), q = mixOf(make.colours[b]), d = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+      if (d < worst) { worst = d; pair = (a + 1) + ' and ' + (b + 1); }
+    }
+    note($('colourWarn'), worst < 0.1 ? 'Colours ' + pair + ' are too alike. The scanner may mix them up. Pick colours that differ more.' : '');
+  }
+  function showColours() { for (var i = 0; i < 4; i++) $('col' + i).value = hex(make.colours[i]); checkColours(); }
+  function setLayers() {
+    make.position = $('layPos').checked; make.colourOn = $('layCol').checked; make.level = +$('repair').value;
+    $('colourBox').hidden = !make.colourOn; $('paletteBox').hidden = make.colourOn;
+    if (make.mode === 'image' && /^\d+$/.test($('imgPlan').value)) refreshImage(); else rebuild();
+  }
+  $('layPos').addEventListener('change', setLayers);
+  $('layCol').addEventListener('change', setLayers);
+  $('repair').addEventListener('change', setLayers);
+  [0, 1, 2, 3].forEach(function (i) {
+    $('col' + i).addEventListener('input', function () { make.colours[i] = brighten(this.value); checkColours(); });
+    $('col' + i).addEventListener('change', function () { make.colours[i] = brighten(this.value); this.value = hex(make.colours[i]); checkColours(); });
+  });
+  var COLOUR_SETS = {
+    bright: [[255, 90, 95], [255, 210, 63], [69, 255, 182], [77, 168, 255]],
+    candy: [[255, 110, 199], [255, 179, 71], [125, 249, 255], [178, 141, 255]],
+    primary: [[255, 64, 64], [255, 224, 64], [64, 255, 112], [64, 128, 255]]
+  };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-set]'), function (b) {
+    b.addEventListener('click', function () { make.colours = COLOUR_SETS[b.getAttribute('data-set')].map(function (c) { return c.slice(); }); make.active = make.colourOn ? make.colours : null; showColours(); });
+  });
+  showColours();
+  $('layPos').checked = make.position; $('layCol').checked = make.colourOn; $('repair').value = make.level;
+  $('colourBox').hidden = !make.colourOn; $('paletteBox').hidden = make.colourOn;
+  // Look sliders: each maps a 0 to 100 slider (or a percentage) onto one drawing setting.
+  var LOOK = [['turb', 'turb', 100], ['soft', 'soft', 100], ['psize', 'size', 100], ['dust', 'dust', 100], ['dustGlow', 'dustGlow', 100], ['fade', 'fade', 100]];
+  var LOOK_START = {};
+  LOOK.forEach(function (d) {
+    var el = $(d[0]);
+    LOOK_START[d[1]] = make[d[1]];
+    el.value = Math.round(make[d[1]] * d[2]); $(d[0] + 'Val').textContent = el.value;
+    el.addEventListener('input', function () { make[d[1]] = this.value / d[2]; $(d[0] + 'Val').textContent = this.value; });
+  });
+  $('btnLookReset').addEventListener('click', function () {
+    LOOK.forEach(function (d) { make[d[1]] = LOOK_START[d[1]]; $(d[0]).value = Math.round(make[d[1]] * d[2]); $(d[0] + 'Val').textContent = $(d[0]).value; });
+  });
+  $('hold').addEventListener('change', function () { make.hold = this.checked; make.cur = null; make.curDir = null; make.idx = -1; make.t0 = performance.now(); updateFacts(); });
+  function setLarge(on) {
+    make.large = on; $('stage').classList.toggle('large', on); $('stageClose').hidden = !on;
+    setTimeout(sizePattern, 30);
+  }
+  $('btnLarge').addEventListener('click', function () { setLarge(true); });
+  $('stageClose').addEventListener('click', function () { setLarge(false); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && make.large) setLarge(false); });
+  window.addEventListener('resize', function () { sizePattern(); scan.mapKey = ''; });
+  $('btnSavePng').addEventListener('click', function () {
+    if (!downloads || !make.cur) return;
+    var c = document.createElement('canvas'); c.width = 1400; c.height = 1400;
+    drawPattern(c.getContext('2d'), 1400, { step: make.step, turb: make.turb, soft: make.soft, size: make.size, dust: make.dust, dustGlow: make.dustGlow, colours: make.active, pos: make.pos, prevDir: make.curDir, curDir: make.curDir, time: make.time, palette: make.palette, mix: 1, prev: make.cur, cur: make.cur });
+    c.toBlob(function (blob) {
+      downloads.save({ filename: 'pollen-pattern.png', data: blob }).then(function () { note($('saveNote'), 'Saved.'); })
+        .catch(function (err) { note($('saveNote'), err && err.code === 'declined' ? '' : 'The picture could not be saved here.'); });
+    }, 'image/png');
+  });
+
+  // ================= SCAN =================
+  var view = $('view'), vctx = view.getContext('2d', { willReadFrequently: true }), video = $('clipVideo');
+  var scan = {
+    source: null, receiver: new P.Receiver(), scanner: new P.Scanner(), stats: null, last: null, session: '',
+    note: '', pump: 0, lastUI: 0, mapKey: '', resultUrl: null, resultBlob: null, resultName: '', resultText: '', shown: false, auto: false, stream: null
+  };
+  function resetStats() { scan.stats = { seen: 0, read: 0, unclear: 0, fixSum: 0, fixLast: 0, contrast: 0, margin: 0, tilt: 0, kind: '', level: '', avg: 0, anchors: 0, tFirst: 0, tDone: 0 }; }
+  resetStats();
+  function clearResult() {
+    scan.shown = false; scan.resultText = ''; scan.resultBlob = null;
+    if (scan.resultUrl) { URL.revokeObjectURL(scan.resultUrl); scan.resultUrl = null; }
+    $('resultText').hidden = false; $('resultText').textContent = 'Nothing received yet.'; $('resultText').className = 'partial';
+    $('resultImg').hidden = true; $('resultMeta').hidden = true; $('btnCopy').hidden = true; $('btnSaveImg').hidden = true; note($('copyNote'), '');
+  }
+  function showResult() {
+    var m = scan.receiver.message, type = m[0], payload = m.subarray(1);
+    scan.shown = true;
+    if (type === P.TYPE_TEXT) {
+      scan.resultText = new TextDecoder().decode(payload);
+      $('resultText').textContent = scan.resultText || '(empty text)'; $('resultText').className = '';
+      $('btnCopy').hidden = false;
+    } else if (type === P.TYPE_IMAGE || type === P.TYPE_FILE) {
+      var f = type === P.TYPE_FILE ? P.unpackFile(payload) : { name: '', mime: '', bytes: payload };
+      var mime = f.mime || P.sniffImage(f.bytes), kind = mime.replace('image/', '').toUpperCase();
+      var ext = mime === 'image/webp' ? 'webp' : mime === 'image/png' ? 'png' : mime === 'image/gif' ? 'gif' : 'jpg';
+      scan.resultBlob = new Blob([f.bytes.slice()], { type: mime });
+      scan.resultName = f.name || 'pollen-picture.' + ext;
+      var label = (f.name ? f.name + ', ' : '') + fmtBytes(f.bytes.length), meta = $('resultMeta'), img = $('resultImg');
+      meta.textContent = label; meta.hidden = false;
+      $('btnSaveImg').textContent = type === P.TYPE_FILE ? 'Save file' : 'Save picture';
+      $('btnSaveImg').hidden = !downloads;
+      if (mime.indexOf('image/') === 0) {
+        scan.resultUrl = URL.createObjectURL(scan.resultBlob);
+        img.onload = function () {
+          meta.textContent = (f.name ? f.name + ', ' : '') + img.naturalWidth + ' by ' + img.naturalHeight + ' pixels, ' + kind + ', ' + fmtBytes(f.bytes.length);
+          img.style.imageRendering = img.naturalWidth > 256 ? 'auto' : 'pixelated';
+        };
+        img.onerror = function () { img.hidden = true; $('resultText').hidden = false; $('resultText').className = ''; $('resultText').textContent = 'File received and checked. This browser cannot show this picture type.'; };
+        img.src = scan.resultUrl; img.hidden = false; $('resultText').hidden = true;
+      } else {
+        $('resultText').textContent = 'File received and checked.'; $('resultText').className = '';
+      }
+    } else {
+      $('resultText').textContent = 'Unknown content type ' + type + ', ' + fmtBytes(payload.length) + '.'; $('resultText').className = '';
+    }
+  }
+  function partialPreview() {
+    var rc = scan.receiver, b0 = rc.blocks ? rc.blockData(0) : null;
+    if (!b0) return rc.blocks ? 'Collecting packets.' : null;
+    if (b0[0] === P.TYPE_IMAGE) return 'A picture is arriving.';
+    if (b0[0] === P.TYPE_FILE) return 'A file is arriving.';
+    if (b0[0] !== P.TYPE_TEXT || rc.blocks > 2000) return 'Collecting packets.';
+    var dec = new TextDecoder(), out = '';
+    for (var c = 0; c < rc.blocks; c++) {
+      var d = rc.blockData(c);
+      if (d) out += dec.decode(d.subarray(c === 0 ? 1 : 0, Math.min(rc.block, rc.len - c * rc.block))).split(String.fromCharCode(65533)).join('');
+      else out += ' ░░░░░░ ';
+    }
+    return out;
+  }
+  var KIND_NAME = ['Brightness', 'Colour', 'Position', 'Position and colour', 'Position and colour'], LEVEL_NAME = ['Light', 'Normal', 'Strong', 'Maximum'];
+  function processFrame(rgba, W, H, now) {
+    scan.scanner.average = $('avgTime').checked;
+    var gray = scan.scanner.grayFromRGBA(rgba, W, H), r = scan.scanner.read(gray, W, H, rgba), s = scan.stats, took = false;
+    s.seen++; s.anchors = r.anchors.length; scan.last = r;
+    for (var i = 0; i < r.packets.length; i++) {
+      var out = scan.receiver.push(r.packets[i]), key = scan.receiver.id + ':' + scan.receiver.len + ':' + scan.receiver.block;
+      if (out === 'bad') { scan.note = 'The message failed its final check. Starting again.'; scan.session = ''; resetStats(); clearResult(); return r; }
+      if (key !== scan.session && out !== 'other') { scan.session = key; resetStats(); s = scan.stats; s.seen = 1; s.anchors = r.anchors.length; s.tFirst = now; clearResult(); }
+      if (out !== 'other') took = true;
+    }
+    if (took) {
+      s.read++; s.fixSum += r.fixedDots; s.fixLast = r.fixedDots; s.contrast = r.contrast; s.margin = r.margin; s.tilt = r.step; scan.note = '';
+      s.kind = KIND_NAME[r.kinds[0]]; s.level = LEVEL_NAME[r.level]; if (r.averaged) s.avg++;
+      if (scan.receiver.done && !s.tDone) s.tDone = now;
+      if (scan.receiver.done && !scan.shown) showResult();
+    } else if (r.quad && !r.packets.length) s.unclear++;
+    return r;
+  }
+  function drawOverlay(r, W) {
+    if (!r) return;
+    var i;
+    vctx.lineWidth = Math.max(2, W / 200);
+    vctx.strokeStyle = r.packets.length ? '#4ADE80' : '#FFD23F';
+    for (i = 0; i < r.anchors.length; i++) { vctx.beginPath(); vctx.arc(r.anchors[i].x, r.anchors[i].y, r.anchors[i].size * 0.72, 0, TAU); vctx.stroke(); }
+    if (r.quad) {
+      vctx.globalAlpha = 0.7; vctx.beginPath(); vctx.moveTo(r.quad[0].x, r.quad[0].y);
+      for (i = 1; i < 4; i++) vctx.lineTo(r.quad[i].x, r.quad[i].y);
+      vctx.closePath(); vctx.stroke(); vctx.globalAlpha = 1;
+    }
+    if (r.packets.length && r.points) {
+      var d = Math.max(2, r.scale * F.DOT_R * 0.6);
+      vctx.fillStyle = '#4ADE80';
+      for (i = 0; i < F.DOTS; i++) if (r.kinds[0] > 0 || r.bits[i]) vctx.fillRect(r.points.x[i] - d / 2, r.points.y[i] - d / 2, d, d);
+    }
+  }
+  function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+  // Share of the blocks from a up to b that are ready. Wide ranges are sampled, so huge files stay fast.
+  function mapShare(rc, a, b) {
+    if (rc.done) return 1;
+    var stride = Math.max(1, Math.ceil((b - a) / 32)), n = 0, hit = 0;
+    for (var k = a; k < b; k += stride) { n++; if (rc.isSolved(k)) hit++; }
+    return n ? hit / n : 0;
+  }
+  function drawMap() {
+    var c = $('blockMap'), rc = scan.receiver, K = rc.blocks || 0, cssW = c.clientWidth || 300, bundled = K > 400, N = K, cell = 16, per;
+    // Small messages: one square per block. Large ones: the same grid of about 400 squares, each standing for a run of blocks.
+    if (bundled) { cell = Math.max(4, Math.floor(Math.sqrt(cssW * 110 / 400))); per = Math.max(1, Math.floor(cssW / cell)); N = Math.min(K, per * Math.max(1, Math.round(400 / per))); }
+    else if (N) cell = Math.max(4, Math.min(16, Math.floor(Math.sqrt(cssW * 110 / N))));
+    per = Math.max(1, Math.floor(cssW / cell));
+    var key = K + ':' + (rc.done ? 'done' : rc.solved) + ':' + c.clientWidth + ':' + cssVar('--accent');
+    if (key === scan.mapKey) return;
+    scan.mapKey = key;
+    $('mapNote').textContent = bundled ? 'Each square is about ' + Math.round(K / N) + ' blocks of the message. It fills in as they arrive.' : 'Each square is one block of the message. A filled square is ready.';
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    
+    var rows = Math.max(1, Math.ceil(N / per));
+    c.width = Math.round(cssW * dpr); c.height = Math.round(rows * cell * dpr); c.style.height = rows * cell + 'px';
+    var x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, cssW, rows * cell);
+    var on = cssVar('--accent'), off = cssVar('--line'), gap = cell > 6 ? 2 : 1;
+    for (var i = 0; i < N; i++) {
+      var px = (i % per) * cell, py = Math.floor(i / per) * cell, a = Math.floor(i * K / N), frac = mapShare(rc, a, Math.max(a + 1, Math.floor((i + 1) * K / N)));
+      x.globalAlpha = 1; x.fillStyle = off; x.fillRect(px, py, cell - gap, cell - gap);
+      if (frac > 0) { x.globalAlpha = frac >= 1 ? 1 : 0.15 + 0.6 * frac; x.fillStyle = on; x.fillRect(px, py, cell - gap, cell - gap); }
+    }
+    x.globalAlpha = 1;
+  }
+  function updateScanUI(force) {
+    var now = performance.now();
+    if (!force && now - scan.lastUI < 100) return;
+    scan.lastUI = now;
+    var rc = scan.receiver, s = scan.stats, K = rc.blocks || 0, rank = rc.done ? K : rc.rank, pct = K ? Math.floor(100 * rank / K) : 0, r = scan.last;
+    $('bar').setAttribute('aria-valuenow', pct);
+    $('pct').textContent = pct + '%'; $('pk').textContent = rank + ' of ' + K + ' packets';
+    $('rAnchors').textContent = Math.min(4, s.anchors) + ' of 4';
+    $('rSeen').textContent = s.seen; $('rRead').textContent = s.read; $('rUnclear').textContent = s.unclear; $('rDup').textContent = rc.duplicates || 0;
+    $('rFixLast').textContent = s.fixLast; $('rFixAvg').textContent = s.read ? (s.fixSum / s.read).toFixed(1) : '0.0';
+    $('rContrast').textContent = Math.round(100 * s.contrast / 255) + '%'; $('rMargin').textContent = Math.round(100 * s.margin) + '%'; $('rTilt').textContent = s.tilt + ' of ' + F.STEPS; $('rMode').textContent = s.kind || 'Not known yet'; $('rLevel').textContent = s.level || 'Not known yet'; $('rAvg').textContent = s.avg;
+    $('rSize').textContent = fmtBytes(rc.len || 0);
+    var secs = s.tFirst ? ((s.tDone || now) - s.tFirst) / 1000 : 0;
+    $('rTime').textContent = fmtTime(secs);
+    $('rRate').textContent = secs > 0.05 && K ? Math.round(rc.len * rank / K / secs) + ' bytes/s' : '0 bytes/s';
+    var pill = $('statePill'), text = $('stateText');
+    if (rc.done) { setPill(pill, 'Done', 'good'); text.textContent = 'Message received and checked in ' + fmtTime(secs) + '.'; }
+    else if (scan.note) { setPill(pill, 'Check', 'warn'); text.textContent = scan.note; }
+    else if (!scan.source) { setPill(pill, 'Waiting', ''); text.textContent = 'No source yet.'; }
+    else if (r && r.packets.length) { setPill(pill, 'Reading', 'busy'); text.textContent = 'Pattern locked. Collecting packets.'; }
+    else if (r && r.quad) { setPill(pill, 'Found', 'busy'); text.textContent = 'Pattern found. This frame was unclear.'; }
+    else if (r) { setPill(pill, 'Searching', ''); text.textContent = 'Looking for the pattern. ' + Math.min(4, s.anchors) + ' of 4 anchors in view.'; }
+    else { setPill(pill, 'Starting', ''); text.textContent = 'Waiting for the first frame.'; }
+    drawMap();
+    if (!rc.done && !scan.shown) { var pt = partialPreview(); if (pt != null) $('resultText').textContent = pt; }
+  }
+
+  // ----- sources -----
+  function stopSource() {
+    scan.pump++;
+    try { video.pause(); } catch (e) { /* not playing */ }
+    if (scan.stream) { scan.stream.getTracks().forEach(function (t) { t.stop(); }); scan.stream = null; video.srcObject = null; }
+    scan.source = null; scan.last = null; scan.note = '';
+    scan.scanner.lock = null; scan.scanner.misses = 0; scan.scanner.acc = null; // a new source starts with a full search for the tumble step
+    $('srcLabel').hidden = true; $('simSettings').hidden = true; $('btnPlayClip').hidden = true;
+    $('srcSim').setAttribute('aria-pressed', 'false');
+  }
+  function labelSource(text) { $('srcLabel').textContent = text; $('srcLabel').hidden = false; $('camEmpty').hidden = true; }
+
+  // Simulated camera: tilts, shrinks, softens and adds noise to the live pattern.
+  var sim = { W: 600, H: 800, src: document.createElement('canvas'), sctx: null, frame: null, bg: null, noise: null, last: 0 };
+  function simInit() {
+    var W = sim.W, H = sim.H, i, x, y;
+    sim.bg = new Uint8ClampedArray(W * H * 4);
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+      var v = 52 + 30 * y / H + 8 * Math.sin(x / 61) + (((x >> 6) + (y >> 6)) & 1 ? 7 : 0); i = (y * W + x) * 4;
+      sim.bg[i] = v * 1.05; sim.bg[i + 1] = v; sim.bg[i + 2] = v * 0.92; sim.bg[i + 3] = 255;
+    }
+    sim.noise = new Int8Array(65536);
+    for (i = 0; i < 65536; i++) sim.noise[i] = Math.max(-127, Math.min(127, (Math.random() + Math.random() + Math.random() + Math.random() - 2) * 55));
+  }
+  function rot3(p, ax, ay, az) {
+    var x = p[0], y = p[1], z = p[2], c = Math.cos(ax), s = Math.sin(ax), t;
+    t = y * c - z * s; z = y * s + z * c; y = t;
+    c = Math.cos(ay); s = Math.sin(ay); t = x * c + z * s; z = -x * s + z * c; x = t;
+    c = Math.cos(az); s = Math.sin(az); t = x * c - y * s; y = x * s + y * c; x = t;
+    return [x, y, z];
+  }
+  function simStep(now) {
+    if (now - sim.last < 30) return;
+    sim.last = now;
+    if (!sim.bg) simInit();
+    var W = sim.W, H = sim.H;
+    if (view.width !== W || view.height !== H) { view.width = W; view.height = H; }
+    if (!sim.frame) sim.frame = vctx.createImageData(W, H);
+    var tilt = +$('simTilt').value * Math.PI / 180, dist = +$('simDist').value / 100, blur = +$('simBlur').value, noise = +$('simNoise').value, cast = +$('simCast').value / 100;
+    var res = Math.round(640 - blur * 4.4);
+    if (sim.src.width !== res || !sim.sctx) { sim.src.width = res; sim.src.height = res; sim.sctx = sim.src.getContext('2d', { willReadFrequently: true }); }
+    drawPattern(sim.sctx, res, make);
+    var sd = sim.sctx.getImageData(0, 0, res, res).data, d = sim.frame.data;
+    var size = 540 / dist, wob = reduceMotion ? 0 : 1;
+    var tx = tilt * 0.35 * Math.sin(now / 1300) * wob, ty = tilt * (0.85 + 0.15 * Math.sin(now / 900) * wob), roll = 0.1 + 0.08 * Math.sin(now / 2100) * wob;
+    var cx = W / 2 + 8 * Math.sin(now / 700) * wob, cy = H / 2 - 20 + 10 * Math.cos(now / 1100) * wob, far = 2.5;
+    var q = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]], corners = [], bx0 = W, bx1 = 0, by0 = H, by1 = 0, i;
+    for (i = 0; i < 4; i++) {
+      var p = rot3([q[i][0], q[i][1], 0], tx, ty, roll), z = far + p[2], px = cx + size * far * p[0] / z, py = cy + size * far * p[1] / z;
+      corners.push([px, py]);
+      bx0 = Math.min(bx0, px); bx1 = Math.max(bx1, px); by0 = Math.min(by0, py); by1 = Math.max(by1, py);
+    }
+    var h = P.homography(corners, [[0, 0], [res, 0], [res, res], [0, res]]);
+    d.set(sim.bg);
+    if (h) {
+      bx0 = Math.max(0, Math.floor(bx0)); bx1 = Math.min(W - 1, Math.ceil(bx1)); by0 = Math.max(0, Math.floor(by0)); by1 = Math.min(H - 1, Math.ceil(by1));
+      var lim = res - 1;
+      for (var y = by0; y <= by1; y++) {
+        var nu = h[1] * y + h[2] + h[0] * bx0, nv = h[4] * y + h[5] + h[3] * bx0, nw = h[7] * y + 1 + h[6] * bx0, o = (y * W + bx0) * 4;
+        for (var x = bx0; x <= bx1; x++, o += 4, nu += h[0], nv += h[3], nw += h[6]) {
+          var u = nu / nw, v = nv / nw;
+          if (u < 0 || v < 0 || u >= lim || v >= lim) continue;
+          var x0 = u | 0, y0 = v | 0, fx = u - x0, fy = v - y0, a = (y0 * res + x0) * 4, b = a + res * 4;
+          var w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
+          d[o] = sd[a] * w00 + sd[a + 4] * w10 + sd[b] * w01 + sd[b + 4] * w11;
+          d[o + 1] = sd[a + 1] * w00 + sd[a + 5] * w10 + sd[b + 1] * w01 + sd[b + 5] * w11;
+          d[o + 2] = sd[a + 2] * w00 + sd[a + 6] * w10 + sd[b + 2] * w01 + sd[b + 6] * w11;
+        }
+      }
+    }
+    if (noise > 0 || cast > 0) {
+      // Noise, and a warm colour cast like indoor light: green and blue are turned down.
+      var k = (Math.random() * 65536) | 0, nt = sim.noise, amp = noise / 28, cg = 1 - 0.18 * cast, cb = 1 - 0.45 * cast;
+      for (i = 0; i < W * H * 4; i += 4) { var n = nt[k = (k + 1) & 65535] * amp; d[i] += n; d[i + 1] = d[i + 1] * cg + n; d[i + 2] = d[i + 2] * cb + n; }
+    }
+    vctx.putImageData(sim.frame, 0, 0);
+    var r = processFrame(d, W, H, now);
+    drawOverlay(r, W);
+    updateScanUI(false);
+  }
+  function startSim() {
+    stopSource(); scan.source = 'sim';
+    labelSource('Simulated camera'); $('simSettings').hidden = false; $('srcSim').setAttribute('aria-pressed', 'true');
+    updateScanUI(true);
+  }
+  $('srcSim').addEventListener('click', startSim);
+  [['simTilt', 'simTiltVal', 1], ['simDist', 'simDistVal', 100], ['simBlur', 'simBlurVal', 1], ['simNoise', 'simNoiseVal', 1], ['simCast', 'simCastVal', 1]].forEach(function (s) {
+    $(s[0]).addEventListener('input', function () { $(s[1]).textContent = s[2] === 100 ? (this.value / 100).toFixed(1) : this.value; });
+  });
+
+  // Film clip or live camera: both arrive through the video element.
+  function grabVideo(now) {
+    var vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh) return;
+    var s = Math.min(1, 1280 / Math.max(vw, vh)), W = Math.round(vw * s), H = Math.round(vh * s);
+    if (view.width !== W || view.height !== H) { view.width = W; view.height = H; }
+    vctx.drawImage(video, 0, 0, W, H);
+    var r = processFrame(vctx.getImageData(0, 0, W, H).data, W, H, now);
+    drawOverlay(r, W);
+    updateScanUI(false);
+  }
+  function pumpVideo() {
+    var token = ++scan.pump;
+    function step() {
+      if (token !== scan.pump) return;
+      if (video.readyState >= 2 && !video.paused && !video.ended) grabVideo(performance.now());
+      if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(step); else requestAnimationFrame(step);
+    }
+    step();
+  }
+  function playVideo() {
+    var p = video.play();
+    if (p && p.then) p.then(function () { $('btnPlayClip').hidden = true; }).catch(function () { $('btnPlayClip').hidden = false; });
+  }
+  var clipUrl = null;
+  function startClip(file) {
+    stopSource(); scan.source = 'clip'; labelSource('Film clip');
+    if (clipUrl) URL.revokeObjectURL(clipUrl);
+    clipUrl = URL.createObjectURL(file);
+    video.srcObject = null; video.loop = false; video.muted = true; video.src = clipUrl;
+    video.onerror = function () { if (scan.source === 'clip') { scan.note = 'This clip could not be played here. Try an MP4 or WebM clip.'; updateScanUI(true); } };
+    video.onended = function () {
+      if (scan.source !== 'clip') return;
+      if (!scan.receiver.done) scan.note = scan.receiver.blocks ? 'The clip ended before the message was complete. Film for longer, or load another clip to carry on.' : 'No pattern was found in this clip. Keep the whole dark stage in view.';
+      updateScanUI(true);
+    };
+    pumpVideo(); playVideo(); updateScanUI(true);
+  }
+  $('fileClip').addEventListener('change', function (e) { var f = e.target.files && e.target.files[0]; if (f) startClip(f); e.target.value = ''; });
+  $('btnPlayClip').addEventListener('click', playVideo);
+  function startPhoto(file) {
+    stopSource(); scan.source = 'photo'; labelSource('Photo');
+    var img = new Image(), url = URL.createObjectURL(file);
+    img.onload = function () {
+      var caps = [1920, 1280], r = null;
+      for (var i = 0; i < caps.length; i++) {
+        var s = Math.min(1, caps[i] / Math.max(img.naturalWidth, img.naturalHeight)), W = Math.round(img.naturalWidth * s), H = Math.round(img.naturalHeight * s);
+        view.width = W; view.height = H; vctx.drawImage(img, 0, 0, W, H);
+        r = processFrame(vctx.getImageData(0, 0, W, H).data, W, H, performance.now());
+        if (r.packets.length || s === 1) break;
+      }
+      drawOverlay(r, view.width);
+      if (!r.packets.length) scan.note = 'No readable pattern in this photo. Keep the whole dark stage in view and hold steady.';
+      else if (!scan.receiver.done) scan.note = 'This photo holds one packet of ' + scan.receiver.blocks + '. An animated pattern needs a film clip.';
+      URL.revokeObjectURL(url); updateScanUI(true);
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); scan.note = 'That file could not be opened as a picture.'; updateScanUI(true); };
+    img.src = url;
+  }
+  $('filePhoto').addEventListener('change', function (e) { var f = e.target.files && e.target.files[0]; if (f) startPhoto(f); e.target.value = ''; });
+  // Live camera is always offered. Inside a frame the browser usually blocks it, and the page says so.
+  var standalone = false;
+  try { standalone = window.top === window.self; } catch (e) { standalone = false; }
+  {
+    var liveBlocked = function () {
+      if (scan.source !== 'live') return;
+      stopSource();
+      scan.note = standalone ? 'The camera could not be opened. Allow camera access, or film a clip instead.' : 'The camera is blocked while this page is shown inside another page. Open it in its own tab, or film a clip instead.';
+      updateScanUI(true);
+    };
+    $('srcLive').hidden = false;
+    $('srcLive').addEventListener('click', function () {
+      stopSource(); scan.source = 'live'; labelSource('Live camera');
+      if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) { liveBlocked(); return; }
+      navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } })
+        .then(function (stream) {
+          if (scan.source !== 'live') { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+          scan.stream = stream; video.removeAttribute('src'); video.srcObject = stream; pumpVideo(); playVideo();
+        })
+        .catch(liveBlocked);
+      updateScanUI(true);
+    });
+  }
+  $('btnReset').addEventListener('click', function () {
+    scan.receiver.reset(); scan.session = ''; scan.note = ''; scan.mapKey = ''; resetStats(); clearResult();
+    scan.scanner.lock = null; scan.scanner.misses = 0;
+    if (scan.source === 'clip') { try { video.currentTime = 0; } catch (e) { /* ignore */ } playVideo(); }
+    updateScanUI(true);
+  });
+  function say(el, ok, good, bad) { note(el, ok ? good : bad); if (ok) setTimeout(function () { note(el, ''); }, 2500); }
+  function copyText(text, el) {
+    try { navigator.clipboard.writeText(text).then(function () { say(el, true, 'Copied.'); }, function () { say(el, false, '', 'Copy was blocked. Select the text and copy it by hand.'); }); }
+    catch (e) { say(el, false, '', 'Copy was blocked. Select the text and copy it by hand.'); }
+  }
+  $('btnCopy').addEventListener('click', function () { copyText(scan.resultText, $('copyNote')); });
+  $('btnSaveImg').addEventListener('click', function () {
+    if (!downloads || !scan.resultBlob) return;
+    downloads.save({ filename: scan.resultName, data: scan.resultBlob }).then(function () { say($('copyNote'), true, 'Saved.'); })
+      .catch(function (err) {
+        if (err && err.code === 'declined') return;
+        say($('copyNote'), false, '', err && err.code === 'rejected_extension' ? 'This file type cannot be saved from here.' : 'The file could not be saved here.');
+      });
+  });
+
+  // ================= HOW =================
+  function coreSource() { return $('core-src').textContent.trim(); }
+  $('codeBox').addEventListener('toggle', function () { if (this.open && !$('codePre').textContent) $('codePre').textContent = coreSource(); });
+  $('btnCopyCode').addEventListener('click', function () { copyText(coreSource(), $('codeNote')); });
+  $('btnSaveCode').addEventListener('click', function () {
+    if (!downloads) return;
+    downloads.save({ filename: 'pollen-core.txt', data: coreSource() }).then(function () { say($('codeNote'), true, 'Saved.'); })
+      .catch(function (err) { if (!err || err.code !== 'declined') say($('codeNote'), false, '', 'The file could not be saved here.'); });
+  });
+
+  // ================= ROUTING AND LOOP =================
+  function route() {
+    var h = (location.hash || '#make').slice(1);
+    if (['make', 'scan', 'how'].indexOf(h) < 0) h = 'make';
+    current = h;
+    ['make', 'scan', 'how'].forEach(function (n) { $('view-' + n).hidden = n !== h; });
+    Array.prototype.forEach.call(document.querySelectorAll('.tabs a'), function (a) {
+      if (a.getAttribute('data-tab') === h) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
+    if (h === 'scan') { if (!scan.source && !scan.auto) { scan.auto = true; startSim(); } scan.mapKey = ''; updateScanUI(true); }
+    else if (scan.source === 'clip' || scan.source === 'live') stopSource();
+    if (h === 'make') sizePattern();
+  }
+  window.addEventListener('hashchange', route);
+  function loop(now) {
+    requestAnimationFrame(loop);
+    var showMake = current === 'make' || make.large, simOn = current === 'scan' && scan.source === 'sim';
+    if (!make.sender || (!showMake && !simOn)) return;
+    advance(now);
+    if (showMake) drawPattern(pctx, pcanvas.width, make);
+    if (simOn) simStep(now);
+  }
+  // Saving a file: make a link to the data and click it.
+  downloads = {
+    save: function (o) {
+      var blob = o.data instanceof Blob ? o.data : new Blob([o.data]), a = document.createElement('a'), url = URL.createObjectURL(blob);
+      a.href = url; a.download = o.filename; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+      return Promise.resolve({ status: 'saved' });
+    }
+  };
+  $('btnSaveCode').hidden = false;
+  // Prepare the scanner's tables in small pieces so the page stays smooth.
+  (function warm() { if (!P.warmTables(12)) setTimeout(warm, 25); })();
+  rebuild();
+  route();
+  sizePattern();
+  requestAnimationFrame(loop);
+})();

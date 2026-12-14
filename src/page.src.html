@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pollen dot cloud code</title>
+<meta name="description" content="Pollen is a demo of a custom dot cloud code, an animated alternative to a QR code. Type text or pick a picture and it becomes a 3D cloud of glowing particles that tumbles weightlessly on a dark stage. A scanner reads it back from a simulated camera, a filmed clip or a photo, with a progress bar, block map and signal readings. Includes the full encode and decode algorithm: Reed-Solomon, fountain coding, anchor detection and homography.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{ /* Layout: one column on phones; picture left, controls right on wide screens. The stage stays night-dark in both themes because it is a signal surface. */
+  --bg:#EDF0F4; --surface:#FFFFFF; --ink:#0F172A; --muted:#566074; --line:#D3D9E2; --accent:#F2B705; --action:#10192E; --action-ink:#FFFFFF; --good:#1F8A4C; --warn:#B45309; --stage:#0A1020;
+  --display:"Bricolage Grotesque","Atkinson Hyperlegible",system-ui,sans-serif; --body:"Atkinson Hyperlegible",system-ui,-apple-system,"Segoe UI",sans-serif; --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#090E1A;--surface:#121A2C;--ink:#E9EDF5;--muted:#9AA6BA;--line:#26314A;--accent:#FFD23F;--action:#FFD23F;--action-ink:#10192E;--good:#4ADE80;--warn:#FBBF24;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#090E1A;--surface:#121A2C;--ink:#E9EDF5;--muted:#9AA6BA;--line:#26314A;--accent:#FFD23F;--action:#FFD23F;--action-ink:#10192E;--good:#4ADE80;--warn:#FBBF24;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:400 17px/1.55 var(--body);-webkit-text-size-adjust:100%}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;line-height:1.2;margin:0}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.wrap{max-width:1080px;margin:0 auto;padding:0 16px 56px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px 6px;max-width:1080px;margin:0 auto}
+.brand{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.mark{display:flex;align-items:center;gap:10px;font:700 22px/1 var(--display);letter-spacing:-.01em}
+.mark svg{width:28px;height:28px;flex:none}
+.tag{color:var(--muted);font-size:15px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:8px 0 20px;overflow-x:auto}
+.tabs a{padding:12px 14px;color:var(--muted);text-decoration:none;font-weight:700;border-bottom:3px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.tabs a[aria-current="page"]{color:var(--ink);border-bottom-color:var(--accent)}
+.cols{display:grid;gap:24px;grid-template-columns:minmax(0,1fr)}
+@media (min-width:860px){.cols{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);align-items:start}}
+.panel{display:flex;flex-direction:column;gap:14px;min-width:0}
+.panel h2{font-size:20px;margin-top:6px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:10px 16px;border-radius:10px;border:1px solid var(--action);background:var(--action);color:var(--action-ink);font-weight:700;cursor:pointer;text-decoration:none;text-align:center}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+.btn.small{min-height:38px;padding:6px 12px;font-size:15px}
+.btn[aria-pressed="true"]{outline:3px solid var(--accent);outline-offset:1px}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);background:var(--surface);font-size:14px;font-weight:700;white-space:nowrap}
+.pill::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.pill[data-state="good"]::before{background:var(--good)}
+.pill[data-state="busy"]::before{background:var(--accent)}
+.pill[data-state="warn"]::before{background:var(--warn)}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:14px}
+.hint{color:var(--muted);font-size:15px;margin:0;max-width:60ch}
+label,.label{font-weight:700;font-size:15px}
+.field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+textarea,select{width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface)}
+textarea{resize:vertical;min-height:120px;line-height:1.45}
+input[type="range"]{width:100%;accent-color:var(--accent)}
+input[type="color"]{width:56px;height:46px;padding:2px;border:1px solid var(--line);border-radius:10px;background:var(--surface);cursor:pointer}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0}
+.facts div{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:0}
+.facts dt{font-size:13px;color:var(--muted)}
+.facts dd{margin:2px 0 0;font:500 18px/1.2 var(--mono);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+</style>
+<header class="top">
+  <span class="brand">
+  <span class="mark">
+    <svg viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="7" fill="#0A1020"/><circle cx="14" cy="14" r="2.6" fill="#FFD23F"/><circle cx="20.5" cy="11" r="1.9" fill="#FF9F1C"/><circle cx="9" cy="8.5" r="1.9" fill="#FFF8E1"/><circle cx="8" cy="17.5" r="1.9" fill="#FFD23F"/><circle cx="15.5" cy="21.5" r="1.9" fill="#FF9F1C"/><circle cx="21.5" cy="18" r="1.2" fill="#FFF8E1"/><circle cx="15" cy="6.5" r="1.2" fill="#FFD23F"/></svg>
+    Pollen
+  </span>
+  <span class="tag">Dot cloud code</span>
+  </span>
+</header>
+
+<div class="wrap">
+<nav class="tabs" aria-label="Views">
+  <a href="#make" data-tab="make" aria-current="page">Make</a>
+  <a href="#scan" data-tab="scan">Scan</a>
+  <a href="#how" data-tab="how">How it works</a>
+</nav>
+
+<!-- ============ MAKE ============ -->
+<style>
+.stage{background:var(--stage);border-radius:18px;aspect-ratio:1/1;position:relative;overflow:hidden;display:grid;place-items:center}
+.stage canvas{width:100%;height:100%;display:block}
+.stage.large{position:fixed;inset:0;z-index:50;border-radius:0;aspect-ratio:auto}
+.stage.large canvas{width:min(100vw,100vh);height:min(100vw,100vh)}
+.stage-close{position:absolute;top:12px;right:12px;background:#FFFFFF;color:#0A1020;border:0;border-radius:999px;padding:8px 16px;font-weight:700;cursor:pointer}
+.stage-meta{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:10px}
+.stage-meta .mono{color:var(--muted);flex:1;min-width:0}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--surface);align-self:flex-start}
+.seg button{border:0;background:transparent;padding:10px 18px;font-weight:700;cursor:pointer;min-height:44px}
+.seg button[aria-pressed="true"]{background:var(--action);color:var(--action-ink)}
+.imgrow{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}
+.imgrow img{max-width:150px;max-height:150px;border-radius:8px;border:1px solid var(--line);background:#fff;image-rendering:auto}
+.swatches{display:flex;gap:10px;flex-wrap:wrap}
+.swatch{display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);cursor:pointer;font-weight:700;font-size:15px;min-height:44px}
+.swatch i{width:34px;height:16px;border-radius:999px;display:block;border:1px solid rgba(0,0,0,.25)}
+.swatch[aria-pressed="true"]{border-color:var(--ink);box-shadow:0 0 0 2px var(--accent)}
+.check{display:flex;align-items:center;gap:10px;font-weight:400;font-size:16px;min-height:36px}
+.check input{width:20px;height:20px;accent-color:var(--accent)}
+.error{color:var(--warn);font-weight:700;margin:0}
+</style>
+<section id="view-make" class="view">
+  <div class="cols">
+    <div>
+      <div class="stage" id="stage">
+        <canvas id="pattern" width="720" height="720" role="img" aria-label="Dot cloud pattern carrying your message"></canvas>
+        <button class="stage-close" id="stageClose" type="button" hidden>Close</button>
+      </div>
+      <div class="stage-meta">
+        <span class="pill" id="modePill" data-state="busy">Animated</span>
+        <span class="mono" id="frameInfo">packet 0</span>
+        <button class="btn ghost small" id="btnLarge" type="button">Show large</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Your message</h2>
+      <div class="seg" role="group" aria-label="Message type">
+        <button type="button" id="typeText" aria-pressed="true">Text</button>
+        <button type="button" id="typeImage" aria-pressed="false">Picture</button>
+      </div>
+
+      <div class="field" id="textBox">
+        <label for="msgText">Text to send</label>
+        <textarea id="msgText" rows="5" spellcheck="false">Hello from Pollen. This message is travelling as light. It is cut into small blocks and mixed into a stream of dot patterns. Start filming at any moment. Miss a few frames. Hold the camera at an angle. The scanner still rebuilds every byte and checks it before it shows you this text.</textarea>
+      </div>
+
+      <div class="field" id="imageBox" hidden>
+        <div class="imgrow">
+          <img id="imgPreview" alt="Picture as it will arrive">
+          <div class="field" style="flex:1;min-width:180px">
+            <span class="label" id="imgName">Sample picture</span>
+            <label class="btn ghost small" for="fileImage" style="align-self:flex-start">Choose a picture</label>
+            <input class="visually-hidden" type="file" id="fileImage" accept="image/*">
+            <p class="hint" id="imgNote">The picture is shrunk to fit the time you pick. More time keeps more detail.</p>
+          </div>
+        </div>
+        <div class="field"><label for="imgPlan">How long it may take</label>
+          <select id="imgPlan">
+            <option value="tiny">A few seconds, small preview</option>
+            <option value="30">Up to 30 seconds</option>
+            <option value="60" selected>Up to 1 minute</option>
+            <option value="120">Up to 2 minutes</option>
+            <option value="300">Up to 5 minutes</option>
+            <option value="orig">Original file, any length</option>
+          </select></div>
+      </div>
+
+      <p class="error" id="makeError" hidden></p>
+      <p class="hint" id="longNote" hidden></p>
+
+      <dl class="facts">
+        <div><dt>Message size</dt><dd id="factSize">0 bytes</dd></div>
+        <div><dt>Packets needed</dt><dd id="factBlocks">0</dd></div>
+        <div><dt>Time to send</dt><dd id="factTime">0 s</dd></div>
+      </dl>
+
+      <h2>Pattern</h2>
+      <div class="field">
+        <span class="label">Data is carried by</span>
+        <label class="check"><input type="checkbox" id="layPos" checked> Position: each dot sits right, down, left or up of its spot</label>
+        <label class="check"><input type="checkbox" id="layCol" checked> Colour: each dot is one of 4 colours</label>
+        <p class="hint">Each one carries its own packet in every frame, so both together send twice as fast. Position is the hardest for room light and camera colour to disturb. With neither ticked, dots are simply lit or unlit.</p>
+      </div>
+      <div class="field">
+        <label for="repair">Repair strength</label>
+        <select id="repair">
+          <option value="0">Light: fastest, about 1 dot in 60 may be wrong</option>
+          <option value="1" selected>Normal: about 1 dot in 27 may be wrong</option>
+          <option value="2">Strong: about 1 dot in 19 may be wrong</option>
+          <option value="3">Maximum: slowest, about 1 dot in 15 may be wrong</option>
+        </select>
+        <p class="hint" id="repairNote"></p>
+      </div>
+      <div class="field" id="colourBox">
+        <span class="label">The 4 data colours</span>
+        <div class="row">
+          <label class="visually-hidden" for="col0">Colour 1</label><input type="color" id="col0" value="#ff5a5f">
+          <label class="visually-hidden" for="col1">Colour 2</label><input type="color" id="col1" value="#ffd23f">
+          <label class="visually-hidden" for="col2">Colour 3</label><input type="color" id="col2" value="#45ffb6">
+          <label class="visually-hidden" for="col3">Colour 4</label><input type="color" id="col3" value="#4da8ff">
+        </div>
+        <div class="swatches" role="group" aria-label="Ready-made colour sets">
+          <button type="button" class="swatch" data-set="bright"><i style="background:linear-gradient(90deg,#FF5A5F 25%,#FFD23F 25% 50%,#45FFB6 50% 75%,#4DA8FF 75%)"></i>Bright</button>
+          <button type="button" class="swatch" data-set="candy"><i style="background:linear-gradient(90deg,#FF6EC7 25%,#FFB347 25% 50%,#7DF9FF 50% 75%,#B28DFF 75%)"></i>Candy</button>
+          <button type="button" class="swatch" data-set="primary"><i style="background:linear-gradient(90deg,#FF4040 25%,#FFE040 25% 50%,#40FF70 50% 75%,#4080FF 75%)"></i>Primary</button>
+        </div>
+        <p class="hint">Pick any 4 colours. Each is made as bright as it can go. The scanner learns them from the middle of the 4 corner rings, so no setting is needed on the scanning side.</p>
+        <p class="error" id="colourWarn" hidden></p>
+      </div>
+      <div class="field">
+        <label for="speed">Speed: <span id="speedVal">8</span> patterns a second</label>
+        <input type="range" id="speed" min="3" max="15" step="1" value="8">
+      </div>
+      <div class="field" id="paletteBox">
+        <span class="label">Colours</span>
+        <div class="swatches" role="group" aria-label="Colours">
+          <button type="button" class="swatch" data-pal="pollen" aria-pressed="true"><i style="background:linear-gradient(90deg,#FFD23F,#FF9F1C,#FFF8E1)"></i>Pollen</button>
+          <button type="button" class="swatch" data-pal="tide" aria-pressed="false"><i style="background:linear-gradient(90deg,#62F0F5,#9DB7FF,#F2FBFF)"></i>Tide</button>
+          <button type="button" class="swatch" data-pal="mist" aria-pressed="false"><i style="background:linear-gradient(90deg,#FFC4D6,#CDBEFF,#BEEBFF)"></i>Mist</button>
+          <button type="button" class="swatch" data-pal="plain" aria-pressed="false"><i style="background:#FFFFFF"></i>Plain</button>
+        </div>
+      </div>
+      <h2>Look</h2>
+      <p class="hint">These change the look only, not the message. If the scanner struggles, lower Softness or Fade.</p>
+      <div class="field"><label for="soft">Softness: <span id="softVal">60</span></label><input type="range" id="soft" min="0" max="100" step="1" value="60"></div>
+      <div class="field"><label for="psize">Particle size: <span id="psizeVal">100</span>%</label><input type="range" id="psize" min="60" max="120" step="1" value="100"></div>
+      <div class="field"><label for="dust">Dust amount: <span id="dustVal">100</span>%</label><input type="range" id="dust" min="0" max="100" step="1" value="100"></div>
+      <div class="field"><label for="dustGlow">Dust brightness: <span id="dustGlowVal">60</span></label><input type="range" id="dustGlow" min="0" max="100" step="1" value="60"></div>
+      <div class="field"><label for="fade">Fade between patterns: <span id="fadeVal">35</span>%</label><input type="range" id="fade" min="5" max="60" step="1" value="35"></div>
+      <div class="field"><label for="turb">Turbulence: <span id="turbVal">60</span></label><input type="range" id="turb" min="0" max="100" step="1" value="60"></div>
+      <button class="btn ghost small" id="btnLookReset" type="button" style="align-self:flex-start">Reset look</button>
+      <label class="check" id="holdRow" hidden><input type="checkbox" id="hold" checked> Hold still. This message fits in one pattern.</label>
+      <div class="row">
+        <a class="btn" href="#scan">Scan this pattern</a>
+        <button class="btn ghost" id="btnSavePng" type="button" hidden>Save pattern as picture</button>
+      </div>
+      <p class="hint" id="saveNote" hidden></p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ SCAN ============ -->
+<style>
+.camera{background:var(--stage);border-radius:18px;position:relative;overflow:hidden;min-height:220px;display:grid;place-items:center}
+.camera canvas{display:block;max-width:100%;max-height:72vh;width:auto;height:auto}
+.camera-empty{position:absolute;inset:0;display:grid;place-items:center;color:#C9D2E3;padding:24px;text-align:center}
+.src-label{position:absolute;left:10px;top:10px;background:rgba(10,16,32,.78);color:#FFFFFF;border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:3px 10px;font-size:13px;font-weight:700}
+.sources{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:12px}
+#clipVideo{position:absolute;width:2px;height:2px;opacity:.01;pointer-events:none;left:0;top:0}
+details.settings{border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:10px 14px;margin-top:12px}
+details.settings summary{font-weight:700;cursor:pointer;min-height:28px}
+details.settings .field{margin-top:12px}
+.status{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.bar{height:16px;border-radius:999px;background:var(--surface);border:1px solid var(--line);overflow:hidden}
+.bar div{height:100%;width:0;background:var(--accent);transition:width .15s linear}
+.bar-meta{display:flex;justify-content:space-between;gap:12px;font:500 15px/1.3 var(--mono);font-variant-numeric:tabular-nums}
+#blockMap{width:100%;display:block;border-radius:6px}
+.result{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.result pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:400 16px/1.5 var(--body);max-height:260px;overflow:auto}
+.result pre.partial{color:var(--muted)}
+.result img{max-width:100%;width:auto;align-self:flex-start;border-radius:8px;border:1px solid var(--line);image-rendering:pixelated;min-width:120px}
+.readings{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0;margin:0;border:1px solid var(--line);border-radius:12px;background:var(--surface);overflow:hidden}
+.readings dt,.readings dd{padding:9px 12px;border-top:1px solid var(--line);margin:0}
+.readings dt:first-of-type,.readings dt:first-of-type+dd{border-top:0}
+.readings dt{font-size:15px}
+.readings dd{font:500 15px/1.5 var(--mono);font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+</style>
+<section id="view-scan" class="view" hidden>
+  <div class="cols">
+    <div>
+      <div class="camera" id="camera">
+        <canvas id="view" width="600" height="800" role="img" aria-label="Camera picture with the pattern outlined"></canvas>
+        <div class="camera-empty" id="camEmpty">Pick a source below to start.</div>
+        <span class="src-label" id="srcLabel" hidden>Simulated camera</span>
+        <video id="clipVideo" muted playsinline preload="auto"></video>
+      </div>
+      <div class="sources">
+        <button class="btn" type="button" id="srcSim" aria-pressed="false">Test on this device</button>
+        <label class="btn ghost" for="fileClip">Film or choose a clip</label>
+        <input class="visually-hidden" type="file" id="fileClip" accept="video/*">
+        <label class="btn ghost" for="filePhoto">Choose a photo</label>
+        <input class="visually-hidden" type="file" id="filePhoto" accept="image/*">
+        <button class="btn ghost" type="button" id="srcLive" hidden>Use live camera</button>
+        <button class="btn ghost" type="button" id="btnPlayClip" hidden>Play the clip</button>
+      </div>
+      <label class="check" style="margin-top:10px"><input type="checkbox" id="avgTime" checked> Average over time: add up several looks at the same pattern</label>
+      <p class="hint" id="srcNote" style="margin-top:10px">Test on this device reads the pattern from the Make tab through a simulated camera. To use a real camera, show the pattern on another screen, film it for a few seconds, then load the clip here.</p>
+      <details class="settings" id="simSettings" hidden>
+        <summary>Simulated camera settings</summary>
+        <div class="field"><label for="simTilt">Tilt: <span id="simTiltVal">20</span> degrees</label><input type="range" id="simTilt" min="0" max="50" value="20"></div>
+        <div class="field"><label for="simDist">Distance: <span id="simDistVal">1.2</span> times</label><input type="range" id="simDist" min="100" max="260" value="120"></div>
+        <div class="field"><label for="simBlur">Blur: <span id="simBlurVal">30</span></label><input type="range" id="simBlur" min="0" max="100" value="30"></div>
+        <div class="field"><label for="simNoise">Noise: <span id="simNoiseVal">6</span></label><input type="range" id="simNoise" min="0" max="40" value="6"></div>
+        <div class="field"><label for="simCast">Warm colour cast: <span id="simCastVal">30</span></label><input type="range" id="simCast" min="0" max="100" value="30"></div>
+      </details>
+    </div>
+
+    <div class="panel">
+      <h2>Progress</h2>
+      <div class="status"><span class="pill" id="statePill">Waiting</span><span id="stateText">No source yet.</span></div>
+      <div id="bar" role="progressbar" aria-label="Scan progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><canvas id="blockMap" width="600" height="16" role="img" aria-label="Map of message blocks. Filled squares are ready."></canvas></div>
+      <div class="bar-meta"><span id="pct">0%</span><span id="pk">0 of 0 packets</span></div>
+      
+      <p class="hint" id="mapNote">Each square is one block of the message. A filled square is ready.</p>
+
+      <h2>Message</h2>
+      <div class="result" id="result">
+        <pre id="resultText" class="partial">Nothing received yet.</pre>
+        <img id="resultImg" alt="Received picture" hidden>
+        <span class="mono" id="resultMeta" hidden></span>
+        <div class="row">
+          <button class="btn small" type="button" id="btnCopy" hidden>Copy text</button>
+          <button class="btn small" type="button" id="btnSaveImg" hidden>Save picture</button>
+          <button class="btn ghost small" type="button" id="btnReset">Start again</button>
+          <span class="mono" id="copyNote" hidden></span>
+        </div>
+      </div>
+
+      <h2>Readings</h2>
+      <dl class="readings">
+        <dt>Anchors in view</dt><dd id="rAnchors">0 of 4</dd>
+        <dt>Frames seen</dt><dd id="rSeen">0</dd>
+        <dt>Frames read</dt><dd id="rRead">0</dd>
+        <dt>Frames unclear</dt><dd id="rUnclear">0</dd>
+        <dt>Repeated packets</dt><dd id="rDup">0</dd>
+        <dt>Dots corrected, last frame</dt><dd id="rFixLast">0</dd>
+        <dt>Dots corrected, average</dt><dd id="rFixAvg">0.0</dd>
+        <dt>Contrast</dt><dd id="rContrast">0%</dd>
+        <dt>Lit and unlit gap</dt><dd id="rMargin">0%</dd>
+        <dt>Tumble step</dt><dd id="rTilt">0 of 720</dd>
+        <dt>Data read by</dt><dd id="rMode">Not known yet</dd>
+        <dt>Repair strength</dt><dd id="rLevel">Not known yet</dd>
+        <dt>Frames rescued by averaging</dt><dd id="rAvg">0</dd>
+        <dt>Message size</dt><dd id="rSize">0 bytes</dd>
+        <dt>Time</dt><dd id="rTime">0.0 s</dd>
+        <dt>Speed</dt><dd id="rRate">0 bytes/s</dd>
+      </dl>
+    </div>
+  </div>
+</section>
+
+<!-- ============ HOW ============ -->
+<style>
+.doc{max-width:68ch;display:flex;flex-direction:column;gap:14px}
+.doc h2{font-size:22px;margin-top:18px}
+.doc p,.doc ul,.doc ol{margin:0}
+.doc li{margin:6px 0}
+.doc ol,.doc ul{padding-left:22px}
+.doc code,.doc pre{font-family:var(--mono);font-size:14px}
+.doc pre{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px;overflow-x:auto;line-height:1.5;margin:0}
+.tablewrap{overflow-x:auto}
+.doc table{border-collapse:collapse;width:100%;background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.doc th,.doc td{text-align:left;padding:9px 12px;border-top:1px solid var(--line);font-size:16px}
+.doc tr:first-child th,.doc tr:first-child td{border-top:0}
+.doc td:last-child{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.doc details{border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:12px 14px}
+.doc details summary{font-weight:700;cursor:pointer}
+.doc details pre{border:0;padding:12px 0 0;max-height:420px;overflow:auto}
+</style>
+<section id="view-how" class="view" hidden>
+  <div class="doc">
+    <h2 style="margin-top:0">What this is</h2>
+    <p>Pollen is a dot cloud code. It does the same job as a QR code. The pattern is a tumbling cloud of particles. It changes over time, so it can carry far more than one picture could.</p>
+    <p>Any camera can film it. The decoding is done by this page. A phone's built-in camera app will not read it, because the format is our own and not a public standard.</p>
+
+    <h2>What is on the stage</h2>
+    <ul>
+      <li><strong>8,000 particles in a lumpy cloud.</strong> The cloud tumbles slowly, as if weightless. It turns, nods and rolls, one small step for each frame.</li>
+      <li><strong>768 data dots.</strong> For each step, the maker and the scanner pick the same 768 particles: the nearest ones, skipping any that would sit too close together on screen.</li>
+      <li><strong>Position.</strong> Each data dot sits right, down, left or up of its spot. That is 2 bits a dot.</li>
+      <li><strong>Colour.</strong> Each data dot is one of 4 colours. That is another 2 bits a dot.</li>
+      <li><strong>Brightness.</strong> With position and colour both off, a data dot is simply lit or unlit. That is 1 bit a dot.</li>
+      <li><strong>Dust.</strong> The other particles are drawn as tiny dim dust, so they cannot be mistaken for data. A few that sit clear of the data dots light up at random.</li>
+      <li><strong>Turbulence.</strong> A slow swirl carries the dust around like smoke. The data dots barely move.</li>
+      <li><strong>4 ring anchors</strong> in the corners. The scanner uses them to find the pattern and to undo camera tilt. When colour is on, the middle of each ring shows one of the 4 data colours.</li>
+      <li><strong>Softness and size.</strong> Decoration only.</li>
+    </ul>
+
+    <h2>How a message becomes dots</h2>
+    <ol>
+      <li><strong>Wrap.</strong> One type byte, then your bytes. Type 1 is text. Type 2 is a shrunk picture. Type 3 is an untouched file with its name.</li>
+      <li><strong>Cut</strong> the message into blocks. The block size depends on the repair strength. A large message is split into groups of up to 256 blocks.</li>
+      <li><strong>Make packets.</strong> Packets take turns between the groups. Within a group, even packets carry one block each, in turn. Odd packets carry a random mix of blocks, joined with XOR. The mix is set by the packet number, so the scanner can work out which blocks are in it.</li>
+      <li><strong>Add a header:</strong> layer and repair strength, message length, message ID, packet number. Add a CRC-16 check.</li>
+      <li><strong>Add repair bytes.</strong> Reed-Solomon fills the packet up to one frame: 192 bytes for position or colour, 96 for brightness. You choose how many of those are repair bytes. Half of the repair bytes is the number of wrong bytes that can be fixed.</li>
+      <li><strong>Scramble</strong> with a fixed mask, so every frame uses all the positions and colours about equally.</li>
+      <li><strong>Place.</strong> Position carries one packet and colour carries another, in the same frame, on the same 768 dots. Dots that sit together share a byte, so one smudge damages few bytes.</li>
+      <li><strong>Show</strong> a new frame several times a second. The cloud tumbles one step with each frame.</li>
+    </ol>
+
+    <h2>How the scanner reads one frame</h2>
+    <ol>
+      <li><strong>Brightness.</strong> Take the strongest colour channel of each pixel.</li>
+      <li><strong>Threshold.</strong> Mark pixels that are brighter than their surroundings.</li>
+      <li><strong>Find anchors.</strong> Group marked pixels into shapes. An anchor is a ring with a disc in its middle.</li>
+      <li><strong>Straighten.</strong> Four anchors give a perspective map (a homography) from pattern positions to picture positions.</li>
+      <li><strong>Find the tumble.</strong> The scanner does not know how far the cloud has tumbled. It tries all 720 steps. At the right step, the expected dot spots land on lit dots, so the light around them is strongest. After the first good frame it just follows along.</li>
+      <li><strong>Sample.</strong> For each data dot, read the light and colour on its own spot and at the 4 places it could be shifted to.</li>
+      <li><strong>Read position.</strong> The brightest of the 4 places wins. Only the 4 places of the same dot are compared, so overall light level, glare and colour cast do not matter.</li>
+      <li><strong>Read colour.</strong> Match each dot's mix of red, green and blue to the nearest of the 4 anchor colours. Then move each reference to the average of the dots that matched it, and match again. The dots are judged against each other, not against fixed colours.</li>
+      <li><strong>Read brightness</strong> (when position and colour are off). Make one cut for the whole frame with Otsu's method, then judge each dot against the lit and unlit dots near it.</li>
+      <li><strong>Try four ways up.</strong> The anchors look the same whichever way up the camera is. Try 0, 90, 180 and 270 degrees.</li>
+      <li><strong>Check.</strong> Unscramble, repair with Reed-Solomon at each repair strength in turn, test the CRC. The packet number must also match the step of the tumble. A frame caught between two patterns fails and is dropped.</li>
+      <li><strong>Average over time.</strong> A camera sees each pattern several times. If one look cannot be read, its readings are added to the earlier looks at the same pattern, and the sum is read. Random noise cancels out.</li>
+    </ol>
+
+    <h2>How packets become the message</h2>
+    <ol>
+      <li>Each good packet is one equation: these blocks, XORed together, equal this data.</li>
+      <li>The scanner solves the equations as they arrive, using Gaussian elimination. Each group of blocks is solved on its own, so large files stay fast to decode.</li>
+      <li>Progress is the number of useful equations divided by the number of blocks.</li>
+      <li>When every block is known, the scanner checks the message ID, which is a CRC of the whole message. Then it shows the result.</li>
+    </ol>
+    <p>Packets can arrive in any order. Missed frames do not matter. You can start filming at any time. This is called a fountain code.</p>
+
+    <h2>The numbers</h2>
+    <div class="tablewrap"><table>
+      <tr><th>Particles in the cloud</th><td>8,000</td></tr>
+      <tr><th>Data dots in a frame</th><td>768</td></tr>
+      <tr><th>Steps in one full tumble</th><td>720</td></tr>
+      <tr><th>Bits a dot</th><td>2 position + 2 colour, or 1 brightness</td></tr>
+      <tr><th>Bytes in a frame, each layer</th><td>192 (96 for brightness)</td></tr>
+      <tr><th>Repair bytes, of 192</th><td>24, 56, 80 or 104</td></tr>
+      <tr><th>Message bytes in a packet</th><td>157, 125, 101 or 77</td></tr>
+      <tr><th>Header</th><td>9 bytes</td></tr>
+      <tr><th>Frame check</th><td>CRC-16</td></tr>
+      <tr><th>Largest message</th><td>16 MB</td></tr>
+      <tr><th>Rate at 8 frames a second</th><td>2,000 bytes/s with both layers, normal repair</td></tr>
+      <tr><th>Rate at 15 frames a second</th><td>3,750 bytes/s with both layers, normal repair</td></tr>
+    </table></div>
+
+    <h2>The decoder in short</h2>
+<pre>for each camera frame:
+  gray     = max(red, green, blue) per pixel
+  mask     = gray &gt; local mean * 1.12 + 10
+  shapes   = connected regions of mask
+  anchors  = rings that hold a disc at their centre
+  if fewer than 4 anchors: next frame
+  H        = homography(anchor positions -&gt; anchor pixels)
+  for way up in 0, 90, 180, 270 degrees, for step in 0 .. 719:
+    score  = sum of gray at H(dot positions for this step)   // 96 of the 768
+  for the best few (way up, step), or the step that follows the last good frame:
+    spot[i][0..3] = gray at H(position i shifted right, down, left, up)
+    position layer: dot[i] = the brightest of spot[i][0..3]
+    colour layer:   dot[i] = nearest of the 4 anchor colours to the colour where dot i is,
+                    then re-centre the 4 colours on their dots and match again
+    for each layer:
+      bytes  = pack(dots) XOR mask                           // 192 bytes
+      packet = reedSolomonRepair(bytes), trying each repair strength
+      keep it if crc16 matches and packet.number fits this step
+    if a layer could not be read: add spot[] and colours to the running sum for this step, read the sum
+
+  for each packet kept:
+    group  = packet.number mod groupCount           // groups of up to 256 blocks
+    blocks = mixFor(packet.number, group)           // which blocks are XORed
+    add equation (blocks, packet.data) to that group's solver
+  progress = sum of solver ranks / blockCount
+  if every block is known:
+    message = join(blocks)
+    accept if crc16(message) == packet.messageId</pre>
+
+    <h2>Limits</h2>
+    <ul>
+      <li>It needs this decoder. A normal camera app will not read it.</li>
+      <li>Live scanning needs camera permission, and the page must be served over HTTPS. If the camera is blocked, film a clip and load it instead.</li>
+      <li>The scanner has been tested on simulated footage with tilt, blur and noise. It has not been tested on real phone footage yet. Glare and screen flicker may need tuning.</li>
+      <li>The pattern needs a dark margin around it. Keep the whole stage in view.</li>
+      <li>The cloud needs a sharp picture, because data dots can sit close together. Fill the frame with the stage.</li>
+      <li>Original files are slow. At 15 frames a second with both layers, 100 KB takes about half a minute and a 3 MB photo takes about a quarter of an hour. The scanner must watch for the whole time, so long transfers suit live scanning, not a filmed clip.</li>
+      <li>For a photo, pick a time limit instead. The page shrinks the picture to fit. Two minutes at 15 frames a second carries about 400 KB with both layers.</li>
+      <li>Colour trusts the camera to tell 4 colours apart. Strong coloured light, glare or a washed-out screen can confuse it. Position does not depend on colour or light level, so untick Colour if it struggles. Position needs a sharp picture instead, because the shift is small.</li>
+    </ul>
+
+    <h2>Full code</h2>
+    <details id="codeBox">
+      <summary>Show the encode and decode code</summary>
+      <div class="row" style="margin-top:10px">
+        <button class="btn small" type="button" id="btnCopyCode">Copy code</button>
+        <button class="btn ghost small" type="button" id="btnSaveCode" hidden>Save as text file</button>
+        <span class="mono" id="codeNote" hidden></span>
+      </div>
+      <pre id="codePre"></pre>
+    </details>
+  </div>
+</section>
+</div>
+
+<script id="core-src">
+/*__CORE__*/
+</script>
+<script>
+/*__APP__*/
+</script>
+</body>
+</html>

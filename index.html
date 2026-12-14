@@ -1,0 +1,2247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pollen dot cloud code</title>
+<meta name="description" content="Pollen is a demo of a custom dot cloud code, an animated alternative to a QR code. Type text or pick a picture and it becomes a 3D cloud of glowing particles that tumbles weightlessly on a dark stage. A scanner reads it back from a simulated camera, a filmed clip or a photo, with a progress bar, block map and signal readings. Includes the full encode and decode algorithm: Reed-Solomon, fountain coding, anchor detection and homography.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{ /* Layout: one column on phones; picture left, controls right on wide screens. The stage stays night-dark in both themes because it is a signal surface. */
+  --bg:#EDF0F4; --surface:#FFFFFF; --ink:#0F172A; --muted:#566074; --line:#D3D9E2; --accent:#F2B705; --action:#10192E; --action-ink:#FFFFFF; --good:#1F8A4C; --warn:#B45309; --stage:#0A1020;
+  --display:"Bricolage Grotesque","Atkinson Hyperlegible",system-ui,sans-serif; --body:"Atkinson Hyperlegible",system-ui,-apple-system,"Segoe UI",sans-serif; --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#090E1A;--surface:#121A2C;--ink:#E9EDF5;--muted:#9AA6BA;--line:#26314A;--accent:#FFD23F;--action:#FFD23F;--action-ink:#10192E;--good:#4ADE80;--warn:#FBBF24;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#090E1A;--surface:#121A2C;--ink:#E9EDF5;--muted:#9AA6BA;--line:#26314A;--accent:#FFD23F;--action:#FFD23F;--action-ink:#10192E;--good:#4ADE80;--warn:#FBBF24;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:400 17px/1.55 var(--body);-webkit-text-size-adjust:100%}
+h1,h2,h3{font-family:var(--display);text-wrap:balance;line-height:1.2;margin:0}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.wrap{max-width:1080px;margin:0 auto;padding:0 16px 56px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px 6px;max-width:1080px;margin:0 auto}
+.brand{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.mark{display:flex;align-items:center;gap:10px;font:700 22px/1 var(--display);letter-spacing:-.01em}
+.mark svg{width:28px;height:28px;flex:none}
+.tag{color:var(--muted);font-size:15px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:8px 0 20px;overflow-x:auto}
+.tabs a{padding:12px 14px;color:var(--muted);text-decoration:none;font-weight:700;border-bottom:3px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.tabs a[aria-current="page"]{color:var(--ink);border-bottom-color:var(--accent)}
+.cols{display:grid;gap:24px;grid-template-columns:minmax(0,1fr)}
+@media (min-width:860px){.cols{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);align-items:start}}
+.panel{display:flex;flex-direction:column;gap:14px;min-width:0}
+.panel h2{font-size:20px;margin-top:6px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:46px;padding:10px 16px;border-radius:10px;border:1px solid var(--action);background:var(--action);color:var(--action-ink);font-weight:700;cursor:pointer;text-decoration:none;text-align:center}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+.btn.small{min-height:38px;padding:6px 12px;font-size:15px}
+.btn[aria-pressed="true"]{outline:3px solid var(--accent);outline-offset:1px}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);background:var(--surface);font-size:14px;font-weight:700;white-space:nowrap}
+.pill::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--muted)}
+.pill[data-state="good"]::before{background:var(--good)}
+.pill[data-state="busy"]::before{background:var(--accent)}
+.pill[data-state="warn"]::before{background:var(--warn)}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:14px}
+.hint{color:var(--muted);font-size:15px;margin:0;max-width:60ch}
+label,.label{font-weight:700;font-size:15px}
+.field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+textarea,select{width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface)}
+textarea{resize:vertical;min-height:120px;line-height:1.45}
+input[type="range"]{width:100%;accent-color:var(--accent)}
+input[type="color"]{width:56px;height:46px;padding:2px;border:1px solid var(--line);border-radius:10px;background:var(--surface);cursor:pointer}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0}
+.facts div{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:0}
+.facts dt{font-size:13px;color:var(--muted)}
+.facts dd{margin:2px 0 0;font:500 18px/1.2 var(--mono);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+</style>
+<header class="top">
+  <span class="brand">
+  <span class="mark">
+    <svg viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="7" fill="#0A1020"/><circle cx="14" cy="14" r="2.6" fill="#FFD23F"/><circle cx="20.5" cy="11" r="1.9" fill="#FF9F1C"/><circle cx="9" cy="8.5" r="1.9" fill="#FFF8E1"/><circle cx="8" cy="17.5" r="1.9" fill="#FFD23F"/><circle cx="15.5" cy="21.5" r="1.9" fill="#FF9F1C"/><circle cx="21.5" cy="18" r="1.2" fill="#FFF8E1"/><circle cx="15" cy="6.5" r="1.2" fill="#FFD23F"/></svg>
+    Pollen
+  </span>
+  <span class="tag">Dot cloud code</span>
+  </span>
+</header>
+
+<div class="wrap">
+<nav class="tabs" aria-label="Views">
+  <a href="#make" data-tab="make" aria-current="page">Make</a>
+  <a href="#scan" data-tab="scan">Scan</a>
+  <a href="#how" data-tab="how">How it works</a>
+</nav>
+
+<!-- ============ MAKE ============ -->
+<style>
+.stage{background:var(--stage);border-radius:18px;aspect-ratio:1/1;position:relative;overflow:hidden;display:grid;place-items:center}
+.stage canvas{width:100%;height:100%;display:block}
+.stage.large{position:fixed;inset:0;z-index:50;border-radius:0;aspect-ratio:auto}
+.stage.large canvas{width:min(100vw,100vh);height:min(100vw,100vh)}
+.stage-close{position:absolute;top:12px;right:12px;background:#FFFFFF;color:#0A1020;border:0;border-radius:999px;padding:8px 16px;font-weight:700;cursor:pointer}
+.stage-meta{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:10px}
+.stage-meta .mono{color:var(--muted);flex:1;min-width:0}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--surface);align-self:flex-start}
+.seg button{border:0;background:transparent;padding:10px 18px;font-weight:700;cursor:pointer;min-height:44px}
+.seg button[aria-pressed="true"]{background:var(--action);color:var(--action-ink)}
+.imgrow{display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}
+.imgrow img{max-width:150px;max-height:150px;border-radius:8px;border:1px solid var(--line);background:#fff;image-rendering:auto}
+.swatches{display:flex;gap:10px;flex-wrap:wrap}
+.swatch{display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);cursor:pointer;font-weight:700;font-size:15px;min-height:44px}
+.swatch i{width:34px;height:16px;border-radius:999px;display:block;border:1px solid rgba(0,0,0,.25)}
+.swatch[aria-pressed="true"]{border-color:var(--ink);box-shadow:0 0 0 2px var(--accent)}
+.check{display:flex;align-items:center;gap:10px;font-weight:400;font-size:16px;min-height:36px}
+.check input{width:20px;height:20px;accent-color:var(--accent)}
+.error{color:var(--warn);font-weight:700;margin:0}
+</style>
+<section id="view-make" class="view">
+  <div class="cols">
+    <div>
+      <div class="stage" id="stage">
+        <canvas id="pattern" width="720" height="720" role="img" aria-label="Dot cloud pattern carrying your message"></canvas>
+        <button class="stage-close" id="stageClose" type="button" hidden>Close</button>
+      </div>
+      <div class="stage-meta">
+        <span class="pill" id="modePill" data-state="busy">Animated</span>
+        <span class="mono" id="frameInfo">packet 0</span>
+        <button class="btn ghost small" id="btnLarge" type="button">Show large</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Your message</h2>
+      <div class="seg" role="group" aria-label="Message type">
+        <button type="button" id="typeText" aria-pressed="true">Text</button>
+        <button type="button" id="typeImage" aria-pressed="false">Picture</button>
+      </div>
+
+      <div class="field" id="textBox">
+        <label for="msgText">Text to send</label>
+        <textarea id="msgText" rows="5" spellcheck="false">Hello from Pollen. This message is travelling as light. It is cut into small blocks and mixed into a stream of dot patterns. Start filming at any moment. Miss a few frames. Hold the camera at an angle. The scanner still rebuilds every byte and checks it before it shows you this text.</textarea>
+      </div>
+
+      <div class="field" id="imageBox" hidden>
+        <div class="imgrow">
+          <img id="imgPreview" alt="Picture as it will arrive">
+          <div class="field" style="flex:1;min-width:180px">
+            <span class="label" id="imgName">Sample picture</span>
+            <label class="btn ghost small" for="fileImage" style="align-self:flex-start">Choose a picture</label>
+            <input class="visually-hidden" type="file" id="fileImage" accept="image/*">
+            <p class="hint" id="imgNote">The picture is shrunk to fit the time you pick. More time keeps more detail.</p>
+          </div>
+        </div>
+        <div class="field"><label for="imgPlan">How long it may take</label>
+          <select id="imgPlan">
+            <option value="tiny">A few seconds, small preview</option>
+            <option value="30">Up to 30 seconds</option>
+            <option value="60" selected>Up to 1 minute</option>
+            <option value="120">Up to 2 minutes</option>
+            <option value="300">Up to 5 minutes</option>
+            <option value="orig">Original file, any length</option>
+          </select></div>
+      </div>
+
+      <p class="error" id="makeError" hidden></p>
+      <p class="hint" id="longNote" hidden></p>
+
+      <dl class="facts">
+        <div><dt>Message size</dt><dd id="factSize">0 bytes</dd></div>
+        <div><dt>Packets needed</dt><dd id="factBlocks">0</dd></div>
+        <div><dt>Time to send</dt><dd id="factTime">0 s</dd></div>
+      </dl>
+
+      <h2>Pattern</h2>
+      <div class="field">
+        <span class="label">Data is carried by</span>
+        <label class="check"><input type="checkbox" id="layPos" checked> Position: each dot sits right, down, left or up of its spot</label>
+        <label class="check"><input type="checkbox" id="layCol" checked> Colour: each dot is one of 4 colours</label>
+        <p class="hint">Each one carries its own packet in every frame, so both together send twice as fast. Position is the hardest for room light and camera colour to disturb. With neither ticked, dots are simply lit or unlit.</p>
+      </div>
+      <div class="field">
+        <label for="repair">Repair strength</label>
+        <select id="repair">
+          <option value="0">Light: fastest, about 1 dot in 60 may be wrong</option>
+          <option value="1" selected>Normal: about 1 dot in 27 may be wrong</option>
+          <option value="2">Strong: about 1 dot in 19 may be wrong</option>
+          <option value="3">Maximum: slowest, about 1 dot in 15 may be wrong</option>
+        </select>
+        <p class="hint" id="repairNote"></p>
+      </div>
+      <div class="field" id="colourBox">
+        <span class="label">The 4 data colours</span>
+        <div class="row">
+          <label class="visually-hidden" for="col0">Colour 1</label><input type="color" id="col0" value="#ff5a5f">
+          <label class="visually-hidden" for="col1">Colour 2</label><input type="color" id="col1" value="#ffd23f">
+          <label class="visually-hidden" for="col2">Colour 3</label><input type="color" id="col2" value="#45ffb6">
+          <label class="visually-hidden" for="col3">Colour 4</label><input type="color" id="col3" value="#4da8ff">
+        </div>
+        <div class="swatches" role="group" aria-label="Ready-made colour sets">
+          <button type="button" class="swatch" data-set="bright"><i style="background:linear-gradient(90deg,#FF5A5F 25%,#FFD23F 25% 50%,#45FFB6 50% 75%,#4DA8FF 75%)"></i>Bright</button>
+          <button type="button" class="swatch" data-set="candy"><i style="background:linear-gradient(90deg,#FF6EC7 25%,#FFB347 25% 50%,#7DF9FF 50% 75%,#B28DFF 75%)"></i>Candy</button>
+          <button type="button" class="swatch" data-set="primary"><i style="background:linear-gradient(90deg,#FF4040 25%,#FFE040 25% 50%,#40FF70 50% 75%,#4080FF 75%)"></i>Primary</button>
+        </div>
+        <p class="hint">Pick any 4 colours. Each is made as bright as it can go. The scanner learns them from the middle of the 4 corner rings, so no setting is needed on the scanning side.</p>
+        <p class="error" id="colourWarn" hidden></p>
+      </div>
+      <div class="field">
+        <label for="speed">Speed: <span id="speedVal">8</span> patterns a second</label>
+        <input type="range" id="speed" min="3" max="15" step="1" value="8">
+      </div>
+      <div class="field" id="paletteBox">
+        <span class="label">Colours</span>
+        <div class="swatches" role="group" aria-label="Colours">
+          <button type="button" class="swatch" data-pal="pollen" aria-pressed="true"><i style="background:linear-gradient(90deg,#FFD23F,#FF9F1C,#FFF8E1)"></i>Pollen</button>
+          <button type="button" class="swatch" data-pal="tide" aria-pressed="false"><i style="background:linear-gradient(90deg,#62F0F5,#9DB7FF,#F2FBFF)"></i>Tide</button>
+          <button type="button" class="swatch" data-pal="mist" aria-pressed="false"><i style="background:linear-gradient(90deg,#FFC4D6,#CDBEFF,#BEEBFF)"></i>Mist</button>
+          <button type="button" class="swatch" data-pal="plain" aria-pressed="false"><i style="background:#FFFFFF"></i>Plain</button>
+        </div>
+      </div>
+      <h2>Look</h2>
+      <p class="hint">These change the look only, not the message. If the scanner struggles, lower Softness or Fade.</p>
+      <div class="field"><label for="soft">Softness: <span id="softVal">60</span></label><input type="range" id="soft" min="0" max="100" step="1" value="60"></div>
+      <div class="field"><label for="psize">Particle size: <span id="psizeVal">100</span>%</label><input type="range" id="psize" min="60" max="120" step="1" value="100"></div>
+      <div class="field"><label for="dust">Dust amount: <span id="dustVal">100</span>%</label><input type="range" id="dust" min="0" max="100" step="1" value="100"></div>
+      <div class="field"><label for="dustGlow">Dust brightness: <span id="dustGlowVal">60</span></label><input type="range" id="dustGlow" min="0" max="100" step="1" value="60"></div>
+      <div class="field"><label for="fade">Fade between patterns: <span id="fadeVal">35</span>%</label><input type="range" id="fade" min="5" max="60" step="1" value="35"></div>
+      <div class="field"><label for="turb">Turbulence: <span id="turbVal">60</span></label><input type="range" id="turb" min="0" max="100" step="1" value="60"></div>
+      <button class="btn ghost small" id="btnLookReset" type="button" style="align-self:flex-start">Reset look</button>
+      <label class="check" id="holdRow" hidden><input type="checkbox" id="hold" checked> Hold still. This message fits in one pattern.</label>
+      <div class="row">
+        <a class="btn" href="#scan">Scan this pattern</a>
+        <button class="btn ghost" id="btnSavePng" type="button" hidden>Save pattern as picture</button>
+      </div>
+      <p class="hint" id="saveNote" hidden></p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ SCAN ============ -->
+<style>
+.camera{background:var(--stage);border-radius:18px;position:relative;overflow:hidden;min-height:220px;display:grid;place-items:center}
+.camera canvas{display:block;max-width:100%;max-height:72vh;width:auto;height:auto}
+.camera-empty{position:absolute;inset:0;display:grid;place-items:center;color:#C9D2E3;padding:24px;text-align:center}
+.src-label{position:absolute;left:10px;top:10px;background:rgba(10,16,32,.78);color:#FFFFFF;border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:3px 10px;font-size:13px;font-weight:700}
+.sources{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:12px}
+#clipVideo{position:absolute;width:2px;height:2px;opacity:.01;pointer-events:none;left:0;top:0}
+details.settings{border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:10px 14px;margin-top:12px}
+details.settings summary{font-weight:700;cursor:pointer;min-height:28px}
+details.settings .field{margin-top:12px}
+.status{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.bar{height:16px;border-radius:999px;background:var(--surface);border:1px solid var(--line);overflow:hidden}
+.bar div{height:100%;width:0;background:var(--accent);transition:width .15s linear}
+.bar-meta{display:flex;justify-content:space-between;gap:12px;font:500 15px/1.3 var(--mono);font-variant-numeric:tabular-nums}
+#blockMap{width:100%;display:block;border-radius:6px}
+.result{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.result pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:400 16px/1.5 var(--body);max-height:260px;overflow:auto}
+.result pre.partial{color:var(--muted)}
+.result img{max-width:100%;width:auto;align-self:flex-start;border-radius:8px;border:1px solid var(--line);image-rendering:pixelated;min-width:120px}
+.readings{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0;margin:0;border:1px solid var(--line);border-radius:12px;background:var(--surface);overflow:hidden}
+.readings dt,.readings dd{padding:9px 12px;border-top:1px solid var(--line);margin:0}
+.readings dt:first-of-type,.readings dt:first-of-type+dd{border-top:0}
+.readings dt{font-size:15px}
+.readings dd{font:500 15px/1.5 var(--mono);font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+</style>
+<section id="view-scan" class="view" hidden>
+  <div class="cols">
+    <div>
+      <div class="camera" id="camera">
+        <canvas id="view" width="600" height="800" role="img" aria-label="Camera picture with the pattern outlined"></canvas>
+        <div class="camera-empty" id="camEmpty">Pick a source below to start.</div>
+        <span class="src-label" id="srcLabel" hidden>Simulated camera</span>
+        <video id="clipVideo" muted playsinline preload="auto"></video>
+      </div>
+      <div class="sources">
+        <button class="btn" type="button" id="srcSim" aria-pressed="false">Test on this device</button>
+        <label class="btn ghost" for="fileClip">Film or choose a clip</label>
+        <input class="visually-hidden" type="file" id="fileClip" accept="video/*">
+        <label class="btn ghost" for="filePhoto">Choose a photo</label>
+        <input class="visually-hidden" type="file" id="filePhoto" accept="image/*">
+        <button class="btn ghost" type="button" id="srcLive" hidden>Use live camera</button>
+        <button class="btn ghost" type="button" id="btnPlayClip" hidden>Play the clip</button>
+      </div>
+      <label class="check" style="margin-top:10px"><input type="checkbox" id="avgTime" checked> Average over time: add up several looks at the same pattern</label>
+      <p class="hint" id="srcNote" style="margin-top:10px">Test on this device reads the pattern from the Make tab through a simulated camera. To use a real camera, show the pattern on another screen, film it for a few seconds, then load the clip here.</p>
+      <details class="settings" id="simSettings" hidden>
+        <summary>Simulated camera settings</summary>
+        <div class="field"><label for="simTilt">Tilt: <span id="simTiltVal">20</span> degrees</label><input type="range" id="simTilt" min="0" max="50" value="20"></div>
+        <div class="field"><label for="simDist">Distance: <span id="simDistVal">1.2</span> times</label><input type="range" id="simDist" min="100" max="260" value="120"></div>
+        <div class="field"><label for="simBlur">Blur: <span id="simBlurVal">30</span></label><input type="range" id="simBlur" min="0" max="100" value="30"></div>
+        <div class="field"><label for="simNoise">Noise: <span id="simNoiseVal">6</span></label><input type="range" id="simNoise" min="0" max="40" value="6"></div>
+        <div class="field"><label for="simCast">Warm colour cast: <span id="simCastVal">30</span></label><input type="range" id="simCast" min="0" max="100" value="30"></div>
+      </details>
+    </div>
+
+    <div class="panel">
+      <h2>Progress</h2>
+      <div class="status"><span class="pill" id="statePill">Waiting</span><span id="stateText">No source yet.</span></div>
+      <div id="bar" role="progressbar" aria-label="Scan progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><canvas id="blockMap" width="600" height="16" role="img" aria-label="Map of message blocks. Filled squares are ready."></canvas></div>
+      <div class="bar-meta"><span id="pct">0%</span><span id="pk">0 of 0 packets</span></div>
+      
+      <p class="hint" id="mapNote">Each square is one block of the message. A filled square is ready.</p>
+
+      <h2>Message</h2>
+      <div class="result" id="result">
+        <pre id="resultText" class="partial">Nothing received yet.</pre>
+        <img id="resultImg" alt="Received picture" hidden>
+        <span class="mono" id="resultMeta" hidden></span>
+        <div class="row">
+          <button class="btn small" type="button" id="btnCopy" hidden>Copy text</button>
+          <button class="btn small" type="button" id="btnSaveImg" hidden>Save picture</button>
+          <button class="btn ghost small" type="button" id="btnReset">Start again</button>
+          <span class="mono" id="copyNote" hidden></span>
+        </div>
+      </div>
+
+      <h2>Readings</h2>
+      <dl class="readings">
+        <dt>Anchors in view</dt><dd id="rAnchors">0 of 4</dd>
+        <dt>Frames seen</dt><dd id="rSeen">0</dd>
+        <dt>Frames read</dt><dd id="rRead">0</dd>
+        <dt>Frames unclear</dt><dd id="rUnclear">0</dd>
+        <dt>Repeated packets</dt><dd id="rDup">0</dd>
+        <dt>Dots corrected, last frame</dt><dd id="rFixLast">0</dd>
+        <dt>Dots corrected, average</dt><dd id="rFixAvg">0.0</dd>
+        <dt>Contrast</dt><dd id="rContrast">0%</dd>
+        <dt>Lit and unlit gap</dt><dd id="rMargin">0%</dd>
+        <dt>Tumble step</dt><dd id="rTilt">0 of 720</dd>
+        <dt>Data read by</dt><dd id="rMode">Not known yet</dd>
+        <dt>Repair strength</dt><dd id="rLevel">Not known yet</dd>
+        <dt>Frames rescued by averaging</dt><dd id="rAvg">0</dd>
+        <dt>Message size</dt><dd id="rSize">0 bytes</dd>
+        <dt>Time</dt><dd id="rTime">0.0 s</dd>
+        <dt>Speed</dt><dd id="rRate">0 bytes/s</dd>
+      </dl>
+    </div>
+  </div>
+</section>
+
+<!-- ============ HOW ============ -->
+<style>
+.doc{max-width:68ch;display:flex;flex-direction:column;gap:14px}
+.doc h2{font-size:22px;margin-top:18px}
+.doc p,.doc ul,.doc ol{margin:0}
+.doc li{margin:6px 0}
+.doc ol,.doc ul{padding-left:22px}
+.doc code,.doc pre{font-family:var(--mono);font-size:14px}
+.doc pre{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px;overflow-x:auto;line-height:1.5;margin:0}
+.tablewrap{overflow-x:auto}
+.doc table{border-collapse:collapse;width:100%;background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.doc th,.doc td{text-align:left;padding:9px 12px;border-top:1px solid var(--line);font-size:16px}
+.doc tr:first-child th,.doc tr:first-child td{border-top:0}
+.doc td:last-child{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.doc details{border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:12px 14px}
+.doc details summary{font-weight:700;cursor:pointer}
+.doc details pre{border:0;padding:12px 0 0;max-height:420px;overflow:auto}
+</style>
+<section id="view-how" class="view" hidden>
+  <div class="doc">
+    <h2 style="margin-top:0">What this is</h2>
+    <p>Pollen is a dot cloud code. It does the same job as a QR code. The pattern is a tumbling cloud of particles. It changes over time, so it can carry far more than one picture could.</p>
+    <p>Any camera can film it. The decoding is done by this page. A phone's built-in camera app will not read it, because the format is our own and not a public standard.</p>
+
+    <h2>What is on the stage</h2>
+    <ul>
+      <li><strong>8,000 particles in a lumpy cloud.</strong> The cloud tumbles slowly, as if weightless. It turns, nods and rolls, one small step for each frame.</li>
+      <li><strong>768 data dots.</strong> For each step, the maker and the scanner pick the same 768 particles: the nearest ones, skipping any that would sit too close together on screen.</li>
+      <li><strong>Position.</strong> Each data dot sits right, down, left or up of its spot. That is 2 bits a dot.</li>
+      <li><strong>Colour.</strong> Each data dot is one of 4 colours. That is another 2 bits a dot.</li>
+      <li><strong>Brightness.</strong> With position and colour both off, a data dot is simply lit or unlit. That is 1 bit a dot.</li>
+      <li><strong>Dust.</strong> The other particles are drawn as tiny dim dust, so they cannot be mistaken for data. A few that sit clear of the data dots light up at random.</li>
+      <li><strong>Turbulence.</strong> A slow swirl carries the dust around like smoke. The data dots barely move.</li>
+      <li><strong>4 ring anchors</strong> in the corners. The scanner uses them to find the pattern and to undo camera tilt. When colour is on, the middle of each ring shows one of the 4 data colours.</li>
+      <li><strong>Softness and size.</strong> Decoration only.</li>
+    </ul>
+
+    <h2>How a message becomes dots</h2>
+    <ol>
+      <li><strong>Wrap.</strong> One type byte, then your bytes. Type 1 is text. Type 2 is a shrunk picture. Type 3 is an untouched file with its name.</li>
+      <li><strong>Cut</strong> the message into blocks. The block size depends on the repair strength. A large message is split into groups of up to 256 blocks.</li>
+      <li><strong>Make packets.</strong> Packets take turns between the groups. Within a group, even packets carry one block each, in turn. Odd packets carry a random mix of blocks, joined with XOR. The mix is set by the packet number, so the scanner can work out which blocks are in it.</li>
+      <li><strong>Add a header:</strong> layer and repair strength, message length, message ID, packet number. Add a CRC-16 check.</li>
+      <li><strong>Add repair bytes.</strong> Reed-Solomon fills the packet up to one frame: 192 bytes for position or colour, 96 for brightness. You choose how many of those are repair bytes. Half of the repair bytes is the number of wrong bytes that can be fixed.</li>
+      <li><strong>Scramble</strong> with a fixed mask, so every frame uses all the positions and colours about equally.</li>
+      <li><strong>Place.</strong> Position carries one packet and colour carries another, in the same frame, on the same 768 dots. Dots that sit together share a byte, so one smudge damages few bytes.</li>
+      <li><strong>Show</strong> a new frame several times a second. The cloud tumbles one step with each frame.</li>
+    </ol>
+
+    <h2>How the scanner reads one frame</h2>
+    <ol>
+      <li><strong>Brightness.</strong> Take the strongest colour channel of each pixel.</li>
+      <li><strong>Threshold.</strong> Mark pixels that are brighter than their surroundings.</li>
+      <li><strong>Find anchors.</strong> Group marked pixels into shapes. An anchor is a ring with a disc in its middle.</li>
+      <li><strong>Straighten.</strong> Four anchors give a perspective map (a homography) from pattern positions to picture positions.</li>
+      <li><strong>Find the tumble.</strong> The scanner does not know how far the cloud has tumbled. It tries all 720 steps. At the right step, the expected dot spots land on lit dots, so the light around them is strongest. After the first good frame it just follows along.</li>
+      <li><strong>Sample.</strong> For each data dot, read the light and colour on its own spot and at the 4 places it could be shifted to.</li>
+      <li><strong>Read position.</strong> The brightest of the 4 places wins. Only the 4 places of the same dot are compared, so overall light level, glare and colour cast do not matter.</li>
+      <li><strong>Read colour.</strong> Match each dot's mix of red, green and blue to the nearest of the 4 anchor colours. Then move each reference to the average of the dots that matched it, and match again. The dots are judged against each other, not against fixed colours.</li>
+      <li><strong>Read brightness</strong> (when position and colour are off). Make one cut for the whole frame with Otsu's method, then judge each dot against the lit and unlit dots near it.</li>
+      <li><strong>Try four ways up.</strong> The anchors look the same whichever way up the camera is. Try 0, 90, 180 and 270 degrees.</li>
+      <li><strong>Check.</strong> Unscramble, repair with Reed-Solomon at each repair strength in turn, test the CRC. The packet number must also match the step of the tumble. A frame caught between two patterns fails and is dropped.</li>
+      <li><strong>Average over time.</strong> A camera sees each pattern several times. If one look cannot be read, its readings are added to the earlier looks at the same pattern, and the sum is read. Random noise cancels out.</li>
+    </ol>
+
+    <h2>How packets become the message</h2>
+    <ol>
+      <li>Each good packet is one equation: these blocks, XORed together, equal this data.</li>
+      <li>The scanner solves the equations as they arrive, using Gaussian elimination. Each group of blocks is solved on its own, so large files stay fast to decode.</li>
+      <li>Progress is the number of useful equations divided by the number of blocks.</li>
+      <li>When every block is known, the scanner checks the message ID, which is a CRC of the whole message. Then it shows the result.</li>
+    </ol>
+    <p>Packets can arrive in any order. Missed frames do not matter. You can start filming at any time. This is called a fountain code.</p>
+
+    <h2>The numbers</h2>
+    <div class="tablewrap"><table>
+      <tr><th>Particles in the cloud</th><td>8,000</td></tr>
+      <tr><th>Data dots in a frame</th><td>768</td></tr>
+      <tr><th>Steps in one full tumble</th><td>720</td></tr>
+      <tr><th>Bits a dot</th><td>2 position + 2 colour, or 1 brightness</td></tr>
+      <tr><th>Bytes in a frame, each layer</th><td>192 (96 for brightness)</td></tr>
+      <tr><th>Repair bytes, of 192</th><td>24, 56, 80 or 104</td></tr>
+      <tr><th>Message bytes in a packet</th><td>157, 125, 101 or 77</td></tr>
+      <tr><th>Header</th><td>9 bytes</td></tr>
+      <tr><th>Frame check</th><td>CRC-16</td></tr>
+      <tr><th>Largest message</th><td>16 MB</td></tr>
+      <tr><th>Rate at 8 frames a second</th><td>2,000 bytes/s with both layers, normal repair</td></tr>
+      <tr><th>Rate at 15 frames a second</th><td>3,750 bytes/s with both layers, normal repair</td></tr>
+    </table></div>
+
+    <h2>The decoder in short</h2>
+<pre>for each camera frame:
+  gray     = max(red, green, blue) per pixel
+  mask     = gray &gt; local mean * 1.12 + 10
+  shapes   = connected regions of mask
+  anchors  = rings that hold a disc at their centre
+  if fewer than 4 anchors: next frame
+  H        = homography(anchor positions -&gt; anchor pixels)
+  for way up in 0, 90, 180, 270 degrees, for step in 0 .. 719:
+    score  = sum of gray at H(dot positions for this step)   // 96 of the 768
+  for the best few (way up, step), or the step that follows the last good frame:
+    spot[i][0..3] = gray at H(position i shifted right, down, left, up)
+    position layer: dot[i] = the brightest of spot[i][0..3]
+    colour layer:   dot[i] = nearest of the 4 anchor colours to the colour where dot i is,
+                    then re-centre the 4 colours on their dots and match again
+    for each layer:
+      bytes  = pack(dots) XOR mask                           // 192 bytes
+      packet = reedSolomonRepair(bytes), trying each repair strength
+      keep it if crc16 matches and packet.number fits this step
+    if a layer could not be read: add spot[] and colours to the running sum for this step, read the sum
+
+  for each packet kept:
+    group  = packet.number mod groupCount           // groups of up to 256 blocks
+    blocks = mixFor(packet.number, group)           // which blocks are XORed
+    add equation (blocks, packet.data) to that group's solver
+  progress = sum of solver ranks / blockCount
+  if every block is known:
+    message = join(blocks)
+    accept if crc16(message) == packet.messageId</pre>
+
+    <h2>Limits</h2>
+    <ul>
+      <li>It needs this decoder. A normal camera app will not read it.</li>
+      <li>Live scanning needs camera permission, and the page must be served over HTTPS. If the camera is blocked, film a clip and load it instead.</li>
+      <li>The scanner has been tested on simulated footage with tilt, blur and noise. It has not been tested on real phone footage yet. Glare and screen flicker may need tuning.</li>
+      <li>The pattern needs a dark margin around it. Keep the whole stage in view.</li>
+      <li>The cloud needs a sharp picture, because data dots can sit close together. Fill the frame with the stage.</li>
+      <li>Original files are slow. At 15 frames a second with both layers, 100 KB takes about half a minute and a 3 MB photo takes about a quarter of an hour. The scanner must watch for the whole time, so long transfers suit live scanning, not a filmed clip.</li>
+      <li>For a photo, pick a time limit instead. The page shrinks the picture to fit. Two minutes at 15 frames a second carries about 400 KB with both layers.</li>
+      <li>Colour trusts the camera to tell 4 colours apart. Strong coloured light, glare or a washed-out screen can confuse it. Position does not depend on colour or light level, so untick Colour if it struggles. Position needs a sharp picture instead, because the shift is small.</li>
+    </ul>
+
+    <h2>Full code</h2>
+    <details id="codeBox">
+      <summary>Show the encode and decode code</summary>
+      <div class="row" style="margin-top:10px">
+        <button class="btn small" type="button" id="btnCopyCode">Copy code</button>
+        <button class="btn ghost small" type="button" id="btnSaveCode" hidden>Save as text file</button>
+        <span class="mono" id="codeNote" hidden></span>
+      </div>
+      <pre id="codePre"></pre>
+    </details>
+  </div>
+</section>
+</div>
+
+<script id="core-src">
+/* Pollen dot cloud code. Format version 6: a tumbling cloud of particles. Data rides on each dot's position, its colour, or both. Encode and decode core (no DOM). */
+(function (root) {
+  'use strict';
+
+  // ---------- Format numbers ----------
+  var F = {
+    HEADER: 9,          // mode 1, length 3, message id 2, packet number 3
+    GROUP: 256,         // blocks solved together as one group
+    MAX_BYTES: 16777215,
+    DOTS: 768,          // data dots read in each frame
+    CLOUD_DOTS: 8000,   // particles in the whole cloud
+    STEPS: 720,         // the cloud tumbles one step per packet
+    CLOUD_R: 1.22,      // no particle is farther than this from the middle
+    SPACING: 0.048,     // data dots are at least this far apart on screen
+    DOT_R: 0.019,       // dot size when dots stay on their spot
+    POS_DOT_R: 0.011,   // dot size when position carries data: smaller, so a shifted dot stays clear of its neighbours
+    POS_SHIFT: 0.012,   // how far a dot is shifted from its spot to carry 2 bits
+    A_OUT: 0.118,       // anchor ring outer radius
+    A_GAP: 0.082,       // anchor ring inner radius
+    A_CORE: 0.042,      // anchor centre disc radius
+    STAGE: 1.36,        // half the width of the dark stage
+    GOLDEN: 0.6180339887498949
+  };
+  // What a frame carries. Each layer in use carries one packet per frame.
+  //   kind 0: brightness alone. A dot is lit or unlit: 1 bit a dot, 96 bytes a frame.
+  //   kind 1: colour alone. A dot is one of 4 colours: 2 bits a dot, 192 bytes a frame.
+  //   kind 2: position alone. A dot sits right, down, left or up of its spot: 2 bits a dot, 192 bytes a frame.
+  //   kind 3 and 4: colour and position together, each with its own packet: 4 bits a dot.
+  // Repair bytes per frame are chosen by strength 0 to 3: for 96-byte frames, then for 192-byte frames.
+  var REPAIR = [[12, 28, 40, 52], [24, 56, 80, 104]];
+  function spec(kind, level) {
+    var big = kind > 0, N = big ? 192 : 96, R = REPAIR[big ? 1 : 0][level];
+    return { kind: kind, level: level, id: 0xA0 | (level << 3) | kind, bits: big ? 2 : 1, N: N, NSYM: R, K: N - R, BLOCK: N - R - 11 };
+  }
+  function kindsFor(position, colour) { return position && colour ? [3, 4] : colour ? [1] : position ? [2] : [0]; }
+  var DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]]; // the four shifts a dot can have: right, down, left, up
+  // Anchor centres sit in the corners, in order of angle (y points down, like a screen).
+  var ANCHORS = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+
+  // ---------- CRC-16 (CCITT) ----------
+  var CRC_T = (function () {
+    var t = new Uint16Array(256);
+    for (var i = 0; i < 256; i++) {
+      var c = i << 8;
+      for (var b = 0; b < 8; b++) c = (c & 0x8000) ? ((c << 1) ^ 0x1021) & 0xFFFF : (c << 1) & 0xFFFF;
+      t[i] = c;
+    }
+    return t;
+  })();
+  function crc16(bytes, start, end) {
+    var crc = 0xFFFF;
+    for (var i = start || 0, e = end == null ? bytes.length : end; i < e; i++) crc = ((crc << 8) & 0xFFFF) ^ CRC_T[(crc >> 8) ^ bytes[i]];
+    return crc;
+  }
+
+  // ---------- Reed-Solomon over GF(256) ----------
+  var EXP = new Uint8Array(512), LOG = new Uint8Array(256);
+  (function () {
+    var x = 1;
+    for (var i = 0; i < 255; i++) { EXP[i] = x; LOG[x] = i; x <<= 1; if (x & 0x100) x ^= 0x11d; }
+    for (i = 255; i < 512; i++) EXP[i] = EXP[i - 255];
+  })();
+  function gmul(a, b) { return a && b ? EXP[LOG[a] + LOG[b]] : 0; }
+  function gdiv(a, b) { return a ? EXP[(LOG[a] + 255 - LOG[b]) % 255] : 0; }
+  var GENS = {};
+  function genFor(nsym) {
+    if (GENS[nsym]) return GENS[nsym];
+    var g = [1];
+    for (var i = 0; i < nsym; i++) {
+      var ng = new Array(g.length + 1).fill(0);
+      for (var j = 0; j < g.length; j++) { ng[j] ^= g[j]; ng[j + 1] ^= gmul(g[j], EXP[i]); }
+      g = ng;
+    }
+    return (GENS[nsym] = g); // highest power first
+  }
+  function rsEncode(data, m) {
+    var out = new Uint8Array(m.N), ns = m.NSYM, GEN = genFor(ns);
+    out.set(data);
+    var rem = new Uint8Array(ns);
+    for (var i = 0; i < m.K; i++) {
+      var fb = data[i] ^ rem[0];
+      for (var j = 0; j < ns - 1; j++) rem[j] = rem[j + 1] ^ gmul(fb, GEN[j + 1]);
+      rem[ns - 1] = gmul(fb, GEN[ns]);
+    }
+    out.set(rem, m.K);
+    return out;
+  }
+  // Fixes the codeword in place. Returns how many bytes were fixed, or -1 if it cannot be fixed.
+  function rsDecode(cw, m) {
+    var n = m.N, ns = m.NSYM, i, j;
+    var S = new Uint8Array(ns), any = 0;
+    for (i = 0; i < ns; i++) {
+      var s = 0, a = EXP[i];
+      for (j = 0; j < n; j++) s = gmul(s, a) ^ cw[j];
+      S[i] = s; any |= s;
+    }
+    if (!any) return 0;
+    // Berlekamp-Massey
+    var C = new Uint8Array(ns + 2), B = new Uint8Array(ns + 2), T = new Uint8Array(ns + 2);
+    C[0] = 1; B[0] = 1;
+    var L = 0, mm = 1, b = 1;
+    for (var r = 0; r < ns; r++) {
+      var d = S[r];
+      for (i = 1; i <= L; i++) d ^= gmul(C[i], S[r - i]);
+      if (d === 0) { mm++; continue; }
+      var coef = gdiv(d, b);
+      if (2 * L <= r) {
+        T.set(C);
+        for (i = 0; i + mm < ns + 2; i++) C[i + mm] ^= gmul(coef, B[i]);
+        L = r + 1 - L; B.set(T); b = d; mm = 1;
+      } else {
+        for (i = 0; i + mm < ns + 2; i++) C[i + mm] ^= gmul(coef, B[i]);
+        mm++;
+      }
+    }
+    if (L > ns / 2) return -1;
+    // Error evaluator: S(x) * C(x) mod x^ns
+    var O = new Uint8Array(ns);
+    for (i = 0; i < ns; i++) {
+      var o = 0;
+      for (j = 0; j <= i && j <= L; j++) o ^= gmul(C[j], S[i - j]);
+      O[i] = o;
+    }
+    // Chien search and Forney
+    var found = 0;
+    for (var p = 0; p < n; p++) {           // p = power of x for this byte
+      var xi = EXP[(255 - p) % 255];        // X^-1
+      var v = 0, xp = 1;
+      for (i = 0; i <= L; i++) { v ^= gmul(C[i], xp); xp = gmul(xp, xi); }
+      if (v !== 0) continue;
+      var num = 0; xp = 1;
+      for (i = 0; i < ns; i++) { num ^= gmul(O[i], xp); xp = gmul(xp, xi); }
+      var den = 0; xp = 1; var xi2 = gmul(xi, xi);
+      for (i = 1; i <= L; i += 2) { den ^= gmul(C[i], xp); xp = gmul(xp, xi2); }
+      if (den === 0) return -1;
+      cw[n - 1 - p] ^= gmul(EXP[p % 255], gdiv(num, den));
+      found++;
+    }
+    if (found !== L) return -1;
+    for (i = 0; i < ns; i++) {
+      s = 0; a = EXP[i];
+      for (j = 0; j < n; j++) s = gmul(s, a) ^ cw[j];
+      if (s) return -1;
+    }
+    return L;
+  }
+
+  // ---------- Small random number generator ----------
+  function rng(seed) { // mulberry32: not linear, so packet mixes stay independent
+    var a = seed >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return (t ^ (t >>> 14)) >>> 0;
+    };
+  }
+  var MASK = (function () {
+    var r = rng(0x504F4C4E), m = new Uint8Array(192);
+    for (var i = 0; i < 192; i++) m[i] = (r() >>> 13) & 255;
+    return m;
+  })();
+
+  // ---------- The particle cloud ----------
+  // Particles fill a lumpy volume. Positions are kept as whole numbers (scale Q), and every step
+  // below uses exact arithmetic, so every device picks exactly the same data dots.
+  var Q = 1048576, NP = F.CLOUD_DOTS, STEP = 2 * Math.PI / F.STEPS;
+  var PX = new Int32Array(NP), PY = new Int32Array(NP), PZ = new Int32Array(NP);
+  (function () {
+    // Five lobes and a faint core: x, y, z, size, weight. A particle is kept more often where the lobes are dense.
+    var lobes = [[0.55, 0.15, 0.05, 0.62, 1.2], [-0.50, 0.34, -0.25, 0.58, 1.2], [0.05, -0.60, 0.30, 0.52, 1.2],
+      [-0.25, -0.20, -0.62, 0.50, 1.2], [0.36, 0.52, 0.42, 0.44, 1.2], [0, 0, 0, 0.9, 0.25]];
+    var r = rng(0xC10D5EED), R = F.CLOUD_R, n = 0, U = 4294967296;
+    while (n < NP) {
+      var x = r() / U * 2 * R - R, y = r() / U * 2 * R - R, z = r() / U * 2 * R - R, u = r() / U;
+      if (x * x + y * y + z * z > R * R) continue;
+      var d = 0;
+      for (var l = 0; l < lobes.length; l++) {
+        var L = lobes[l], dx = x - L[0], dy = y - L[1], dz = z - L[2], q = 1 + (dx * dx + dy * dy + dz * dz) / (L[3] * L[3]);
+        d += L[4] / (q * q * q);
+      }
+      if (u < d) { PX[n] = Math.round(x * Q); PY[n] = Math.round(y * Q); PZ[n] = Math.round(z * Q); n++; }
+    }
+  })();
+  // The cloud tumbles as if weightless: a steady turn, with a slow nod and roll on top.
+  // `s` is the step, which may be a fraction. Returns the three angles.
+  function tumble(s) { var a = s * STEP; return [a, 0.35 + 0.38 * Math.sin(a), 0.25 * Math.sin(2 * a + 1)]; }
+  // Where every particle is at step `s`: x and y on screen (y down), z toward the viewer.
+  function cloudProject(s, out) {
+    var t = tumble(s), ca = Math.cos(t[0]), sa = Math.sin(t[0]), cb = Math.cos(t[1]), sb = Math.sin(t[1]), cg = Math.cos(t[2]), sg = Math.sin(t[2]);
+    for (var i = 0; i < NP; i++) {
+      var x1 = PX[i] * ca + PZ[i] * sa, z1 = PZ[i] * ca - PX[i] * sa, y2 = PY[i] * cb - z1 * sb;
+      out.x[i] = (x1 * cg - y2 * sg) / Q; out.y[i] = -(x1 * sg + y2 * cg) / Q; out.z[i] = (PY[i] * sb + z1 * cb) / Q;
+    }
+    return out;
+  }
+  // For one step: which 768 particles carry the frame, in bit order, and where to look for them.
+  // Particles are taken nearest first, skipping any that would sit too close to one already taken.
+  var TABLES = new Array(F.STEPS), tablesDone = 0, SUB = 96, SUBX = null, SUBY = null;
+  var DQ = Math.round(F.SPACING * Q), OFF = Math.round(1.3 * Q), BAND = 120000;
+  function stepTable(k) {
+    k = ((k % F.STEPS) + F.STEPS) % F.STEPS | 0;
+    var t = TABLES[k];
+    if (t) return t;
+    var an = tumble(k), i, j;
+    var Ca = Math.round(Math.cos(an[0]) * Q), Sa = Math.round(Math.sin(an[0]) * Q), Cb = Math.round(Math.cos(an[1]) * Q), Sb = Math.round(Math.sin(an[1]) * Q);
+    var Cg = Math.round(Math.cos(an[2]) * Q), Sg = Math.round(Math.sin(an[2]) * Q);
+    var xs = new Int32Array(NP), ys = new Int32Array(NP), zs = new Int32Array(NP), keys = new Float64Array(NP);
+    for (i = 0; i < NP; i++) {
+      var x1 = Math.round((PX[i] * Ca + PZ[i] * Sa) / Q), z1 = Math.round((PZ[i] * Ca - PX[i] * Sa) / Q);
+      var y2 = Math.round((PY[i] * Cb - z1 * Sb) / Q);
+      zs[i] = Math.round((PY[i] * Sb + z1 * Cb) / Q);
+      xs[i] = Math.round((x1 * Cg - y2 * Sg) / Q); ys[i] = -Math.round((x1 * Sg + y2 * Cg) / Q);
+      keys[i] = (zs[i] + OFF) * 8192 + (8191 - i); // nearest first; ties go to the lower number
+    }
+    keys.sort();
+    var G = Math.floor(2 * OFF / DQ) + 2, grid = new Int32Array(G * G).fill(-1), next = new Int32Array(NP), sel = [];
+    for (var o = NP - 1; o >= 0 && sel.length < F.DOTS; o--) {
+      i = 8191 - (keys[o] % 8192);
+      var cx = Math.floor((xs[i] + OFF) / DQ), cy = Math.floor((ys[i] + OFF) / DQ), ok = true;
+      for (var u = -1; u <= 1 && ok; u++) for (var v = -1; v <= 1 && ok; v++) {
+        for (j = grid[(cx + u) * G + cy + v]; j >= 0; j = next[j]) {
+          var dx = xs[i] - xs[j], dy = ys[i] - ys[j];
+          if (dx * dx + dy * dy < DQ * DQ) { ok = false; break; }
+        }
+      }
+      if (ok) { sel.push(i); next[i] = grid[cx * G + cy]; grid[cx * G + cy] = i; }
+    }
+    if (sel.length < F.DOTS) throw new Error('Cloud too sparse at step ' + k);
+    sel.sort(function (p, q) { return Math.floor((ys[p] + OFF) / BAND) - Math.floor((ys[q] + OFF) / BAND) || xs[p] - xs[q] || p - q; });
+    // Sampling positions, taken at the middle of the step.
+    var am = tumble(k + 0.5), ca = Math.cos(am[0]), sa = Math.sin(am[0]), cb = Math.cos(am[1]), sb = Math.sin(am[1]), cg = Math.cos(am[2]), sg = Math.sin(am[2]);
+    var fx = new Float32Array(F.DOTS), fy = new Float32Array(F.DOTS), fz = new Float32Array(F.DOTS);
+    for (i = 0; i < F.DOTS; i++) {
+      var d = sel[i], a1 = PX[d] * ca + PZ[d] * sa, c1 = PZ[d] * ca - PX[d] * sa, b2 = PY[d] * cb - c1 * sb;
+      fx[i] = (a1 * cg - b2 * sg) / Q; fy[i] = -(a1 * sg + b2 * cg) / Q; fz[i] = (PY[d] * sb + c1 * cb) / Q;
+    }
+    t = TABLES[k] = { sel: Uint16Array.from(sel), x: fx, y: fy, z: fz };
+    tablesDone++;
+    return t;
+  }
+  // Builds the tables a few at a time, so the page stays smooth. Returns true when all are ready.
+  function warmTables(ms) {
+    var t0 = Date.now(), k;
+    for (k = 0; k < F.STEPS && tablesDone < F.STEPS; k++) {
+      if (!TABLES[k]) { stepTable(k); if (ms != null && Date.now() - t0 > ms) return false; }
+    }
+    if (!SUBX) {
+      SUBX = new Float32Array(F.STEPS * SUB); SUBY = new Float32Array(F.STEPS * SUB);
+      for (k = 0; k < F.STEPS; k++) for (var j = 0; j < SUB; j++) { SUBX[k * SUB + j] = TABLES[k].x[j * 8]; SUBY[k * SUB + j] = TABLES[k].y[j * 8]; }
+    }
+    return true;
+  }
+  // How large a particle looks at depth z: nearer ones are bigger.
+  function sizeAt(z) { return 0.8 + 0.25 * z / F.CLOUD_R; }
+  // What every particle is doing in one frame.
+  // kind: 0 dust. 1 data dot, unlit. 2 data dot, lit. 3 spare particle, lit. 4 to 7 data dot in colour 0 to 3.
+  // dir: 0 on its spot, or 1 to 4 for a data dot shifted right, down, left or up.
+  // (A spare is only drawn bright where it is clear of the data dots. The page works that out.)
+  function cloudStates(frame, seed) {
+    var kind = new Uint8Array(NP), dir = new Uint8Array(NP), r = rng(Math.imul(seed + 1, 0x9E3779B1) | 1), t = stepTable(frame.k), i, L;
+    var light = null, col = null, pos = null;
+    for (i = 0; i < frame.layers.length; i++) { L = frame.layers[i]; if (L.kind === 0) light = L.sym; else if (L.kind === 1 || L.kind === 3) col = L.sym; else pos = L.sym; }
+    for (i = 0; i < NP; i++) kind[i] = ((r() >>> 20) & 3) === 0 ? 3 : 0;
+    for (i = 0; i < F.DOTS; i++) {
+      var p = t.sel[i];
+      kind[p] = light ? (light[i] ? 2 : 1) : col ? 4 + col[i] : 2;
+      if (pos) dir[p] = 1 + pos[i];
+    }
+    return { kind: kind, dir: dir };
+  }
+
+  // ---------- Message, packets, frames ----------
+  var TYPE_TEXT = 1, TYPE_IMAGE = 2, TYPE_FILE = 3;
+  function packMessage(type, payload) {
+    var m = new Uint8Array(payload.length + 1);
+    m[0] = type; m.set(payload, 1);
+    return m;
+  }
+  // An untouched file: name length, name, type length, type, then the file's own bytes.
+  function packFile(name, mime, bytes) {
+    var enc = new TextEncoder(), n = enc.encode(name || 'file').subarray(0, 255), t = enc.encode(mime || '').subarray(0, 255);
+    var out = new Uint8Array(2 + n.length + t.length + bytes.length);
+    out[0] = n.length; out.set(n, 1); out[1 + n.length] = t.length; out.set(t, 2 + n.length); out.set(bytes, 2 + n.length + t.length);
+    return out;
+  }
+  function unpackFile(payload) {
+    var dec = new TextDecoder(), nl = payload[0], tl = payload[1 + nl];
+    return { name: dec.decode(payload.subarray(1, 1 + nl)), mime: dec.decode(payload.subarray(2 + nl, 2 + nl + tl)), bytes: payload.subarray(2 + nl + tl) };
+  }
+  // Large messages are split into groups of up to 256 blocks. Each group is solved on its own.
+  function groupPlan(K) {
+    var G = Math.ceil(K / F.GROUP) || 1, base = Math.floor(K / G), extra = K % G, start = new Uint32Array(G + 1);
+    for (var g = 0; g < G; g++) start[g + 1] = start[g] + base + (g < extra ? 1 : 0);
+    return { G: G, start: start };
+  }
+  // Which blocks of a group are XORed into packet number `inner` of that group.
+  function comboFor(inner, K, id, g) {
+    var bits = new Uint8Array(K);
+    if (K === 1) { bits[0] = 1; return bits; }
+    if ((inner & 1) === 0) { bits[(inner >>> 1) % K] = 1; return bits; }
+    var r = rng(Math.imul(inner + 1, 0x9E3779B1) ^ (id << 16) ^ K ^ Math.imul((g | 0) + 1, 0x85EBCA6B)), any = 0;
+    for (var i = 0; i < K; i++) { bits[i] = (r() >>> 16) & 1; any |= bits[i]; }
+    if (!any) bits[(inner >>> 1) % K] = 1;
+    return bits;
+  }
+  // cfg: { position: true or false, colour: true or false, level: repair strength 0 to 3 }
+  function Sender(message, cfg) {
+    if (message.length < 1 || message.length > F.MAX_BYTES) throw new Error('Message must be 1 to ' + F.MAX_BYTES + ' bytes');
+    cfg = cfg || {};
+    var level = cfg.level == null ? 1 : cfg.level;
+    this.specs = kindsFor(!!cfg.position, !!cfg.colour).map(function (k) { return spec(k, level); });
+    this.block = this.specs[0].BLOCK;
+    this.message = message;
+    this.len = message.length;
+    this.id = crc16(message);
+    this.blocks = Math.ceil(this.len / this.block);
+    this.plan = groupPlan(this.blocks);
+    this.groups = this.plan.G;
+  }
+  Sender.prototype.packet = function (seq, sp) {
+    seq = (seq >>> 0) & 0xFFFFFF;
+    var KB = sp.K, BL = this.block, p = new Uint8Array(KB), len = this.len, msg = this.message;
+    p[0] = sp.id; p[1] = len >> 16; p[2] = (len >> 8) & 255; p[3] = len & 255;
+    p[4] = this.id >> 8; p[5] = this.id & 255; p[6] = seq >> 16; p[7] = (seq >> 8) & 255; p[8] = seq & 255;
+    var G = this.plan.G, g = seq % G, inner = Math.floor(seq / G), s0 = this.plan.start[g], Kg = this.plan.start[g + 1] - s0;
+    var combo = comboFor(inner, Kg, this.id, g);
+    for (var b = 0; b < Kg; b++) if (combo[b]) {
+      var off = (s0 + b) * BL, n = Math.min(BL, len - off);
+      for (var i = 0; i < n; i++) p[F.HEADER + i] ^= msg[off + i];
+    }
+    var c = crc16(p, 0, KB - 2);
+    p[KB - 2] = c >> 8; p[KB - 1] = c & 255;
+    return p;
+  };
+  // Frame number `idx`: the tumble step, and for each layer one value per data dot (0 or 1, or 0 to 3).
+  Sender.prototype.frame = function (idx) {
+    var n = this.specs.length, layers = [];
+    for (var li = 0; li < n; li++) {
+      var sp = this.specs[li], cw = rsEncode(this.packet(idx * n + li, sp), sp), out = new Uint8Array(F.DOTS), per = 8 / sp.bits, mask = (1 << sp.bits) - 1;
+      for (var i = 0; i < sp.N; i++) {
+        var v = cw[i] ^ MASK[i];
+        for (var b = 0; b < per; b++) out[i * per + b] = (v >> (8 - sp.bits * (b + 1))) & mask;
+      }
+      layers.push({ kind: sp.kind, sym: out });
+    }
+    return { k: idx % F.STEPS, layers: layers };
+  };
+  // Which frame a packet came from: with two layers, two packets share a frame.
+  function frameOf(pk) { var seq = (pk[6] << 16) | (pk[7] << 8) | pk[8]; return (pk[0] & 7) >= 3 ? seq >> 1 : seq; }
+  // Turns 768 dot readings back into a checked packet, or null. `kinds` are the layer kinds it may be.
+  // The repair strength is not known in advance, so each is tried, the likely one first.
+  function symbolsToPacket(sym, kinds, hint) {
+    var probe = spec(kinds[0], 0), per = 8 / probe.bits, raw = new Uint8Array(probe.N), i;
+    for (i = 0; i < probe.N; i++) {
+      var v = 0;
+      for (var b = 0; b < per; b++) v = (v << probe.bits) | sym[i * per + b];
+      raw[i] = v ^ MASK[i];
+    }
+    for (var t = 0; t < 4; t++) {
+      var level = t === 0 ? (hint || 0) : (t <= (hint || 0) ? t - 1 : t), sp = spec(kinds[0], level), cw = raw.slice();
+      var fixed = rsDecode(cw, sp);
+      if (fixed < 0) continue;
+      var c = crc16(cw, 0, sp.K - 2);
+      if (cw[sp.K - 2] !== (c >> 8) || cw[sp.K - 1] !== (c & 255)) continue;
+      if ((cw[0] & 0xE0) !== 0xA0 || ((cw[0] >> 3) & 3) !== level || kinds.indexOf(cw[0] & 7) < 0) continue;
+      var wrong = 0, dmask = (1 << sp.bits) - 1;
+      for (i = 0; i < sp.N; i++) { var d = cw[i] ^ raw[i]; while (d) { if (d & dmask) wrong++; d >>= sp.bits; } }
+      return { bytes: cw.subarray(0, sp.K), kind: cw[0] & 7, level: level, fixedBytes: fixed, fixedDots: wrong };
+    }
+    return null;
+  }
+
+  // ---------- Receiver: rebuilds the message from any mix of packets ----------
+  function Receiver() { this.reset(); }
+  Receiver.prototype.reset = function () {
+    this.id = -1; this.len = 0; this.block = 0; this.blocks = 0; this.rank = 0; this.solved = 0; this.groups = 0;
+    this.plan = null; this.gens = []; this.seen = null; this.done = false; this.message = null;
+    this.pending = ''; this.packets = 0; this.duplicates = 0; this.failed = false;
+  };
+  Receiver.prototype._start = function (id, len, block) {
+    this.reset();
+    this.id = id; this.len = len; this.block = block; this.blocks = Math.ceil(len / block);
+    this.plan = groupPlan(this.blocks); this.groups = this.plan.G;
+    this.gens = new Array(this.groups).fill(null);
+    this.seen = new Set();
+  };
+  function rowSolved(row, c, W) {
+    for (var w = 0; w < W; w++) if (row.bits[w] !== (w === (c >> 5) ? (1 << (c & 31)) >>> 0 : 0)) return false;
+    return true;
+  }
+  // Returns 'new', 'duplicate', 'extra' (no new information), 'done', 'other' or 'bad'.
+  Receiver.prototype.push = function (pk) {
+    var len = (pk[1] << 16) | (pk[2] << 8) | pk[3], id = (pk[4] << 8) | pk[5], seq = (pk[6] << 16) | (pk[7] << 8) | pk[8];
+    var BL = pk.length - F.HEADER - 2;
+    if (len < 1) return 'bad';
+    if (id !== this.id || len !== this.len || BL !== this.block) {
+      // Follow a new message at once if idle or finished; otherwise wait for a second packet.
+      var key = id + ':' + len + ':' + BL;
+      if (this.id < 0 || this.done || this.pending === key) this._start(id, len, BL);
+      else { this.pending = key; return 'other'; }
+    }
+    this.pending = '';
+    if (this.done) return 'done';
+    if (this.seen.has(seq)) { this.duplicates++; return 'duplicate'; }
+    this.seen.add(seq); this.packets++;
+    var G = this.plan.G, g = seq % G, inner = Math.floor(seq / G), s0 = this.plan.start[g], K = this.plan.start[g + 1] - s0;
+    var gen = this.gens[g];
+    if (!gen) gen = this.gens[g] = { K: K, W: (K + 31) >> 5, pivot: new Array(K).fill(null), rank: 0, solved: 0 };
+    if (gen.rank === K) return 'extra';
+    var W = gen.W, combo = comboFor(inner, K, id, g);
+    var bits = new Uint32Array(W), data = pk.slice(F.HEADER, F.HEADER + BL), c, w, i, row;
+    for (c = 0; c < K; c++) if (combo[c]) bits[c >> 5] |= 1 << (c & 31);
+    for (c = 0; c < K; c++) {
+      if (!(bits[c >> 5] & (1 << (c & 31)))) continue;
+      row = gen.pivot[c];
+      if (!row) continue;
+      for (w = 0; w < W; w++) bits[w] ^= row.bits[w];
+      for (i = 0; i < BL; i++) data[i] ^= row.data[i];
+    }
+    var p = -1;
+    for (c = 0; c < K; c++) if (bits[c >> 5] & (1 << (c & 31))) { p = c; break; }
+    if (p < 0) return 'extra';
+    for (c = 0; c < K; c++) {
+      row = gen.pivot[c];
+      if (!row || !(row.bits[p >> 5] & (1 << (p & 31)))) continue;
+      for (w = 0; w < W; w++) row.bits[w] ^= bits[w];
+      for (i = 0; i < BL; i++) row.data[i] ^= data[i];
+    }
+    gen.pivot[p] = { bits: bits, data: data };
+    gen.rank++; this.rank++;
+    var solved = 0;
+    for (c = 0; c < K; c++) if (gen.pivot[c] && rowSolved(gen.pivot[c], c, W)) solved++;
+    this.solved += solved - gen.solved; gen.solved = solved;
+    if (this.rank === this.blocks) {
+      var msg = new Uint8Array(this.blocks * BL);
+      for (g = 0; g < G; g++) for (c = 0, gen = this.gens[g]; c < gen.K; c++) msg.set(gen.pivot[c].data, (this.plan.start[g] + c) * BL);
+      msg = msg.subarray(0, this.len);
+      if (crc16(msg) !== this.id) { this.reset(); this.failed = true; return 'bad'; }
+      this.message = msg; this.done = true; this.solved = this.blocks;
+      return 'done';
+    }
+    return 'new';
+  };
+  Receiver.prototype._find = function (c) {
+    var st = this.plan.start, lo = 0, hi = this.plan.G - 1;
+    while (lo < hi) { var mid = (lo + hi + 1) >> 1; if (st[mid] <= c) lo = mid; else hi = mid - 1; }
+    return lo;
+  };
+  Receiver.prototype.blockData = function (c) {
+    if (!this.plan || c >= this.blocks) return null;
+    var g = this._find(c), gen = this.gens[g], k = c - this.plan.start[g];
+    if (!gen || !gen.pivot[k] || !rowSolved(gen.pivot[k], k, gen.W)) return null;
+    return gen.pivot[k].data;
+  };
+  Receiver.prototype.isSolved = function (c) { return this.done || !!this.blockData(c); };
+  // Share of one group that is known so far, from 0 to 1.
+  Receiver.prototype.groupProgress = function (g) { var gen = this.gens[g]; return this.done ? 1 : gen ? gen.rank / gen.K : 0; };
+
+  // ---------- Vision: find the anchors, straighten the view, read the dots ----------
+  function Scanner() { this.W = 0; this.H = 0; this.lock = null; this.misses = 0; }
+  Scanner.prototype._size = function (W, H) {
+    if (W === this.W && H === this.H) return;
+    this.W = W; this.H = H;
+    this.integral = new Uint32Array((W + 1) * (H + 1));
+    this.bin = new Uint8Array(W * H);
+    this.labels = new Int32Array(W * H);
+    this.parent = new Int32Array((W * H >> 1) + 4);
+  };
+  // rgba: Uint8ClampedArray from a canvas. Brightness is the strongest colour channel.
+  Scanner.prototype.grayFromRGBA = function (rgba, W, H) {
+    if (!this.gray || this.gray.length !== W * H) this.gray = new Uint8Array(W * H);
+    var g = this.gray;
+    for (var i = 0, j = 0, n = W * H; i < n; i++, j += 4) {
+      var r = rgba[j], gg = rgba[j + 1], b = rgba[j + 2];
+      g[i] = r > gg ? (r > b ? r : b) : (gg > b ? gg : b);
+    }
+    return g;
+  };
+  Scanner.prototype.findAnchors = function (gray, W, H) {
+    this._size(W, H);
+    var I = this.integral, bin = this.bin, lab = this.labels, par = this.parent;
+    var x, y, i, W1 = W + 1;
+    for (y = 0; y < H; y++) {
+      var rowSum = 0, o = (y + 1) * W1, po = y * W1, gi = y * W;
+      for (x = 0; x < W; x++) { rowSum += gray[gi + x]; I[o + x + 1] = I[po + x + 1] + rowSum; }
+    }
+    var S = Math.max(8, (Math.max(W, H) / 24) | 0);
+    for (y = 0; y < H; y++) {
+      var y0 = y - S < 0 ? 0 : y - S, y1 = y + S >= H ? H - 1 : y + S;
+      for (x = 0; x < W; x++) {
+        var x0 = x - S < 0 ? 0 : x - S, x1 = x + S >= W ? W - 1 : x + S;
+        var sum = I[(y1 + 1) * W1 + x1 + 1] - I[y0 * W1 + x1 + 1] - I[(y1 + 1) * W1 + x0] + I[y0 * W1 + x0];
+        var cnt = (x1 - x0 + 1) * (y1 - y0 + 1);
+        bin[y * W + x] = gray[y * W + x] * cnt > sum * 1.12 + 10 * cnt ? 1 : 0;
+      }
+    }
+    // Label connected bright regions (4-neighbour).
+    var next = 1, maxLab = par.length - 1;
+    par[0] = 0;
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+      i = y * W + x;
+      if (!bin[i]) { lab[i] = 0; continue; }
+      var l = x > 0 ? lab[i - 1] : 0, u = y > 0 ? lab[i - W] : 0;
+      if (!l && !u) { if (next >= maxLab) { lab[i] = 0; continue; } par[next] = next; lab[i] = next++; }
+      else if (l && u) {
+        var a = l, b = u;
+        while (par[a] !== a) a = par[a];
+        while (par[b] !== b) b = par[b];
+        if (a < b) { par[b] = a; lab[i] = a; } else { par[a] = b; lab[i] = b; }
+      } else lab[i] = l || u;
+    }
+    for (i = 1; i < next; i++) { var p = i; while (par[p] !== p) p = par[p]; par[i] = p; }
+    var area = new Uint32Array(next), minx = new Int32Array(next).fill(1e9), maxx = new Int32Array(next).fill(-1),
+      miny = new Int32Array(next).fill(1e9), maxy = new Int32Array(next).fill(-1), sx = new Float64Array(next), sy = new Float64Array(next);
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+      i = y * W + x;
+      if (!lab[i]) continue;
+      var r = par[lab[i]]; lab[i] = r;
+      area[r]++; sx[r] += x; sy[r] += y;
+      if (x < minx[r]) minx[r] = x; if (x > maxx[r]) maxx[r] = x;
+      if (y < miny[r]) miny[r] = y; if (y > maxy[r]) maxy[r] = y;
+    }
+    var out = [];
+    for (r = 1; r < next; r++) {
+      if (area[r] < 24) continue;
+      var w = maxx[r] - minx[r] + 1, h = maxy[r] - miny[r] + 1;
+      var fill = area[r] / (w * h);
+      if (w < 9 || h < 9 || w > 2.6 * h || h > 2.6 * w) continue;
+      if (fill < 0.15 || fill > 0.68) continue;
+      var cx = sx[r] / area[r], cy = sy[r] / area[r], size = (w + h) / 2;
+      if (Math.abs(cx - (minx[r] + maxx[r]) / 2) > 0.2 * size || Math.abs(cy - (miny[r] + maxy[r]) / 2) > 0.2 * size) continue;
+      var c = lab[Math.round(cy) * W + Math.round(cx)];
+      if (!c || c === r) continue;
+      var wc = maxx[c] - minx[c] + 1, hc = maxy[c] - miny[c] + 1;
+      if (wc < 0.2 * w || wc > 0.7 * w || hc < 0.2 * h || hc > 0.7 * h) continue;
+      if (area[c] / (wc * hc) < 0.5) continue;
+      var ccx = sx[c] / area[c], ccy = sy[c] / area[c];
+      if (Math.abs(ccx - cx) > 0.15 * size || Math.abs(ccy - cy) > 0.15 * size) continue;
+      out.push({ x: (cx + ccx) / 2, y: (cy + ccy) / 2, size: size });
+    }
+    return out;
+  };
+
+  function solve8(M) { // 8 rows of 9 numbers
+    for (var c = 0; c < 8; c++) {
+      var best = c;
+      for (var r = c + 1; r < 8; r++) if (Math.abs(M[r][c]) > Math.abs(M[best][c])) best = r;
+      if (Math.abs(M[best][c]) < 1e-12) return null;
+      var t = M[c]; M[c] = M[best]; M[best] = t;
+      for (r = 0; r < 8; r++) {
+        if (r === c) continue;
+        var f = M[r][c] / M[c][c];
+        if (f) for (var k = c; k < 9; k++) M[r][k] -= f * M[c][k];
+      }
+    }
+    var h = new Float64Array(8);
+    for (c = 0; c < 8; c++) h[c] = M[c][8] / M[c][c];
+    return h;
+  }
+  // Maps pattern coordinates to picture coordinates through 4 matching points.
+  function homography(src, dst) {
+    var M = [];
+    for (var i = 0; i < 4; i++) {
+      var x = src[i][0], y = src[i][1], u = dst[i][0], v = dst[i][1];
+      M.push([x, y, 1, 0, 0, 0, -u * x, -u * y, u]);
+      M.push([0, 0, 0, x, y, 1, -v * x, -v * y, v]);
+    }
+    return solve8(M);
+  }
+  function project(h, x, y, out) {
+    var w = h[6] * x + h[7] * y + 1;
+    out[0] = (h[0] * x + h[1] * y + h[2]) / w;
+    out[1] = (h[3] * x + h[4] * y + h[5]) / w;
+  }
+
+  function sampleAt(gray, W, H, u, v, rp) {
+    var x = Math.round(u), y = Math.round(v);
+    if (x < 1 || y < 1 || x >= W - 1 || y >= H - 1) return -1;
+    var i = y * W + x;
+    if (rp < 1.5) return (gray[i] * 2 + gray[i - 1] + gray[i + 1] + gray[i - W] + gray[i + W]) / 6;
+    var d = Math.round(rp), e = Math.max(1, Math.round(rp * 0.7));
+    if (x - d < 0 || y - d < 0 || x + d >= W || y + d >= H) return gray[i];
+    return (gray[i] * 2 + gray[i - d] + gray[i + d] + gray[i - d * W] + gray[i + d * W] +
+      gray[i - e - e * W] + gray[i + e - e * W] + gray[i - e + e * W] + gray[i + e + e * W]) / 10;
+  }
+
+  // Orders 4 points by angle around their middle. Returns null if they do not make a sensible quad.
+  function orderQuad(q) {
+    var cx = 0, cy = 0, i;
+    for (i = 0; i < 4; i++) { cx += q[i].x / 4; cy += q[i].y / 4; }
+    var s = q.slice().sort(function (a, b) { return Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx); });
+    var sizeAvg = (s[0].size + s[1].size + s[2].size + s[3].size) / 4;
+    for (i = 0; i < 4; i++) {
+      var a = s[i], b = s[(i + 1) % 4], c = s[(i + 2) % 4];
+      var cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+      if (cross <= 0) return null;
+      var d = Math.hypot(b.x - a.x, b.y - a.y);
+      if (d < 2.5 * sizeAvg || d > 16 * sizeAvg) return null;
+    }
+    return s;
+  }
+  function candidateQuads(found) {
+    if (found.length < 4) return [];
+    if (found.length === 4) { var q = orderQuad(found); return q ? [q] : []; }
+    var s = found.slice().sort(function (a, b) { return b.size - a.size; }).slice(0, 7), out = [];
+    for (var a = 0; a < s.length; a++) for (var b = a + 1; b < s.length; b++)
+      for (var c = b + 1; c < s.length; c++) for (var d = c + 1; d < s.length; d++) {
+        var four = [s[a], s[b], s[c], s[d]];
+        var mx = Math.max(four[0].size, four[1].size, four[2].size, four[3].size);
+        var mn = Math.min(four[0].size, four[1].size, four[2].size, four[3].size);
+        if (mx > 1.8 * mn) continue;
+        var o = orderQuad(four);
+        if (o) out.push({ q: o, spread: mx / mn });
+      }
+    out.sort(function (p, q2) { return p.spread - q2.spread; });
+    return out.slice(0, 4).map(function (p) { return p.q; });
+  }
+
+  // Average colour around one point of the picture. Returns false if it is off the edge.
+  function sampleRGB(rgba, W, H, u, v, rp, out, o) {
+    var x = Math.round(u), y = Math.round(v);
+    if (x < 1 || y < 1 || x >= W - 1 || y >= H - 1) return false;
+    var d = Math.max(1, Math.round(rp * 0.7));
+    if (x - d < 0 || y - d < 0 || x + d >= W || y + d >= H) d = 1;
+    var i = (y * W + x) * 4, a = d * 4, b = d * W * 4;
+    out[o] = (rgba[i] * 2 + rgba[i - a] + rgba[i + a] + rgba[i - b] + rgba[i + b]) / 6;
+    out[o + 1] = (rgba[i + 1] * 2 + rgba[i + 1 - a] + rgba[i + 1 + a] + rgba[i + 1 - b] + rgba[i + 1 + b]) / 6;
+    out[o + 2] = (rgba[i + 2] * 2 + rgba[i + 2 - a] + rgba[i + 2 + a] + rgba[i + 2 - b] + rgba[i + 2 + b]) / 6;
+    return true;
+  }
+  // Brightness between pixels, so a shift of a pixel or two can be told apart.
+  function bilinear(gray, W, H, u, v) {
+    var x = Math.floor(u), y = Math.floor(v);
+    if (x < 0 || y < 0 || x >= W - 1 || y >= H - 1) return 0;
+    var fx = u - x, fy = v - y, i = y * W + x;
+    return (gray[i] * (1 - fx) + gray[i + 1] * fx) * (1 - fy) + (gray[i + W] * (1 - fx) + gray[i + W + 1] * fx) * fy;
+  }
+  // Turns a colour into its mix of red, green and blue, with the dark level taken off, so brightness does not matter.
+  function chroma(src, o, dark, out) {
+    var r = Math.max(0, src[o] - dark[0]), g = Math.max(0, src[o + 1] - dark[1]), b = Math.max(0, src[o + 2] - dark[2]), s = Math.max(6, r + g + b);
+    out[0] = r / s; out[1] = g / s; out[2] = b / s;
+    return out;
+  }
+  function newMeasure(colour) {
+    var n = F.DOTS;
+    return { n: 0, home: new Float32Array(n), spot: new Float32Array(n * 4), rgbHome: colour ? new Float32Array(n * 3) : null, rgbSpot: colour ? new Float32Array(n * 12) : null };
+  }
+  // One look at the 768 data dots, for one guess of the tumble step (k) and of which anchor is which (variant).
+  // It records plain numbers, so several looks at the same pattern can be added up and averaged.
+  //   home: brightness on the dot's own spot, scaled between the dark and light levels of the anchors
+  //   spot: brightness at each of the 4 places a shifted dot could be
+  //   rgbHome, rgbSpot: the colour at those same places
+  Scanner.prototype._measure = function (c, variant, k) {
+    var t = stepTable(k), n = F.DOTS, h = c.h, gray = c.gray, W = c.W, H = c.H, white = c.white, black = c.black, pt = c.pt, px = c.px, py = c.py;
+    var M = newMeasure(c.colour), rp = 0.5 * F.DOT_R * c.scale, rq = 0.4 * F.POS_DOT_R * c.scale, bad = 0, j, sd;
+    for (j = 0; j < n; j++) {
+      var x0 = t.x[j], y0 = t.y[j], sz = sizeAt(t.z[j]);
+      for (sd = -1; sd < 4; sd++) {
+        var x = x0 + (sd < 0 ? 0 : DIRS[sd][0] * F.POS_SHIFT), y = y0 + (sd < 0 ? 0 : DIRS[sd][1] * F.POS_SHIFT), tmp;
+        if (variant === 1) { tmp = x; x = -y; y = tmp; } else if (variant === 2) { x = -x; y = -y; } else if (variant === 3) { tmp = x; x = y; y = -tmp; }
+        project(h, x, y, pt);
+        var u = pt[0], v = pt[1];
+        if (sd < 0) {
+          px[j] = u; py[j] = v;
+          var g = sampleAt(gray, W, H, u, v, rp * sz);
+          if (g < 0) { bad++; g = 0; }
+          var s = (x + 1) / 2, tt = (y + 1) / 2;
+          var wv = (white[0] * (1 - s) + white[1] * s) * (1 - tt) + (white[3] * (1 - s) + white[2] * s) * tt;
+          var kv = (black[0] * (1 - s) + black[1] * s) * (1 - tt) + (black[3] * (1 - s) + black[2] * s) * tt;
+          var val = (g - kv) / Math.max(8, wv - kv);
+          M.home[j] = val < 0 ? 0 : val > 1 ? 1 : val;
+          if (c.colour) sampleRGB(c.rgba, W, H, u, v, rp * sz, M.rgbHome, j * 3);
+        } else {
+          var q = rq * sz;
+          M.spot[j * 4 + sd] = (bilinear(gray, W, H, u, v) * 2 + bilinear(gray, W, H, u - q, v) + bilinear(gray, W, H, u + q, v) + bilinear(gray, W, H, u, v - q) + bilinear(gray, W, H, u, v + q)) / 6;
+          if (c.colour) sampleRGB(c.rgba, W, H, u, v, q, M.rgbSpot, (j * 4 + sd) * 3);
+        }
+      }
+    }
+    M.n = 1;
+    return bad > n * 0.1 ? null : M;
+  };
+  // Lit or unlit: first one cut for the whole frame (Otsu), then each dot is judged against the lit and
+  // unlit dots near it, so a glare patch or a dim corner does not fool it.
+  function readLight(home, out) {
+    var n = F.DOTS, hist = new Uint32Array(64), i, j;
+    for (j = 0; j < n; j++) hist[Math.min(63, (home[j] * 64) | 0)]++;
+    var sumAll = 0, wB = 0, sumB = 0, bestVar = -1, cut = 32;
+    for (i = 0; i < 64; i++) sumAll += i * hist[i];
+    for (i = 0; i < 64; i++) {
+      wB += hist[i]; if (!wB) continue;
+      var wF = n - wB; if (!wF) break;
+      sumB += i * hist[i];
+      var mB = sumB / wB, mF = (sumAll - sumB) / wF, bw = wB * wF * (mB - mF) * (mB - mF);
+      if (bw > bestVar) { bestVar = bw; cut = i; }
+    }
+    var thr = (cut + 1) / 64, onS = new Float32Array(n + 1), onC = new Int32Array(n + 1), allS = new Float32Array(n + 1), gapSum = 0;
+    for (j = 0; j < n; j++) { var on = home[j] > thr; onS[j + 1] = onS[j] + (on ? home[j] : 0); onC[j + 1] = onC[j] + (on ? 1 : 0); allS[j + 1] = allS[j] + home[j]; }
+    for (j = 0; j < n; j++) {
+      var a = Math.max(0, j - 24), b = Math.min(n, j + 25), cOn = onC[b] - onC[a], cOff = b - a - cOn, local = thr;
+      if (cOn >= 5 && cOff >= 5) { var mOn = (onS[b] - onS[a]) / cOn, mOff = (allS[b] - allS[a] - (onS[b] - onS[a])) / cOff; local = (thr + mOff + 0.45 * (mOn - mOff)) / 2; }
+      out[j] = home[j] > local ? 1 : 0; gapSum += Math.abs(home[j] - local);
+    }
+    return gapSum / n;
+  }
+  // Which way each dot is shifted: the brightest of its 4 possible places. Only the 4 places of the
+  // same dot are compared with each other, so overall light level, glare and colour do not matter.
+  function readShift(spot, out) {
+    var n = F.DOTS, gap = 0;
+    for (var j = 0; j < n; j++) {
+      var o = j * 4, best = 0, v1 = -1, v2 = -1;
+      for (var s = 0; s < 4; s++) { var v = spot[o + s]; if (v > v1) { v2 = v1; v1 = v; best = s; } else if (v > v2) v2 = v; }
+      out[j] = best; gap += (v1 - v2) / (v1 + v2 + 1);
+    }
+    return gap / n;
+  }
+  // Which of the 4 colours each dot is. It starts from the colours in the middle of the anchors, then
+  // moves each reference to the average of the dots that matched it and matches again: the dots are
+  // judged against each other, not against fixed colours.
+  function readColour(rgb, pick, dark, refs, variant, out) {
+    var n = F.DOTS, ch = [0, 0, 0], C = new Float32Array(n * 3), R = [], i, j, gap = 0;
+    for (i = 0; i < 4; i++) R.push(refs[(i + variant) & 3].slice()); // anchor i shows colour i; seen another way up they move round
+    for (j = 0; j < n; j++) { chroma(rgb, pick ? (j * 4 + pick[j]) * 3 : j * 3, dark, ch); C[j * 3] = ch[0]; C[j * 3 + 1] = ch[1]; C[j * 3 + 2] = ch[2]; }
+    for (var pass = 0; pass < 3; pass++) {
+      var sum = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+      gap = 0;
+      for (j = 0; j < n; j++) {
+        var best = 0, d1 = 9, d2 = 9;
+        for (i = 0; i < 4; i++) {
+          var dr = C[j * 3] - R[i][0], dg = C[j * 3 + 1] - R[i][1], db = C[j * 3 + 2] - R[i][2], d = dr * dr + dg * dg + db * db;
+          if (d < d1) { d2 = d1; d1 = d; best = i; } else if (d < d2) d2 = d;
+        }
+        out[j] = best;
+        sum[best][0] += C[j * 3]; sum[best][1] += C[j * 3 + 1]; sum[best][2] += C[j * 3 + 2]; sum[best][3]++;
+        d1 = Math.sqrt(d1); d2 = Math.sqrt(d2); gap += (d2 - d1) / (d2 + d1 + 1e-6);
+      }
+      if (pass === 2) break;
+      for (i = 0; i < 4; i++) if (sum[i][3] >= 40) { R[i][0] = sum[i][0] / sum[i][3]; R[i][1] = sum[i][1] / sum[i][3]; R[i][2] = sum[i][2] / sum[i][3]; }
+    }
+    return gap / n;
+  }
+  // Turns one measurement (a single look, or several averaged) into packets. A frame may hold one or two.
+  Scanner.prototype._decode = function (c, M, variant, k) {
+    var n = F.DOTS, inv = 1 / M.n, i, sym = new Uint8Array(n), out = { packets: [], kinds: [], fixedDots: 0, margin: 0, level: 0, want: 1, bits: null }, self = this;
+    var home = M.home, spot = M.spot, rgbHome = M.rgbHome, rgbSpot = M.rgbSpot;
+    if (M.n > 1) {
+      home = new Float32Array(n); spot = new Float32Array(n * 4);
+      for (i = 0; i < n; i++) home[i] = M.home[i] * inv;
+      for (i = 0; i < n * 4; i++) spot[i] = M.spot[i] * inv;
+      if (c.colour) { rgbHome = new Float32Array(n * 3); rgbSpot = new Float32Array(n * 12); for (i = 0; i < n * 3; i++) rgbHome[i] = M.rgbHome[i] * inv; for (i = 0; i < n * 12; i++) rgbSpot[i] = M.rgbSpot[i] * inv; }
+    }
+    function take(kinds, margin) {
+      var pk = symbolsToPacket(sym, kinds, self.levelHint);
+      if (!pk || frameOf(pk.bytes) % F.STEPS !== k) return false;
+      out.packets.push(pk.bytes); out.kinds.push(pk.kind); out.fixedDots += pk.fixedDots; out.margin = margin; out.level = pk.level;
+      self.levelHint = pk.level; out.bits = sym.slice();
+      return true;
+    }
+    var shift = null, tries = c.colour ? (this.pairHint ? ['pair', 'colour'] : ['colour', 'pair']) : (this.posHint ? ['pos', 'light'] : ['light', 'pos']);
+    for (var t = 0; t < tries.length && !out.packets.length; t++) {
+      var what = tries[t], m;
+      if (what === 'light') { m = readLight(home, sym); take([0], m); }
+      else if (what === 'colour') { m = readColour(rgbHome, null, c.dark, c.refs, variant, sym); take([1], m); }
+      else {
+        // Dots are shifted. Read the shift first, then (with colour) read each dot's colour where it actually is.
+        shift = new Uint8Array(n); m = readShift(spot, shift);
+        if (what === 'pair') { var mc = readColour(rgbSpot, shift, c.dark, c.refs, variant, sym); take([3], mc); out.want = 2; }
+        sym.set(shift);
+        if (take(what === 'pair' ? [4] : [2], m) && what === 'pair') out.want = 2;
+        if (what === 'pair' && !out.packets.length) out.want = 1;
+      }
+      if (out.packets.length) { this.pairHint = what === 'pair'; this.posHint = what === 'pos'; }
+    }
+    return out;
+  };
+  // Finds how far the cloud has tumbled, with no prior knowledge. At the right step, the dot spots land on lit dots.
+  // Each spot is scored by the light in a small box around it (from the summed-area table), so a shifted dot still counts.
+  Scanner.prototype._search = function (c) {
+    warmTables(null);
+    var h = c.h, W = c.W, H = c.H, M = F.STEPS, best = [], I = this.integral, W1 = W + 1;
+    var a0 = h[0], a1 = h[1], a2 = h[2], a3 = h[3], a4 = h[4], a5 = h[5], a6 = h[6], a7 = h[7];
+    var hb = Math.max(1, Math.round(0.017 * c.scale));
+    for (var v = 0; v < 4; v++) for (var k = 0; k < M; k++) {
+      var sum = 0, o = k * SUB;
+      for (var j = 0; j < SUB; j++) {
+        var x = SUBX[o + j], y = SUBY[o + j], tmp;
+        if (v === 1) { tmp = x; x = -y; y = tmp; } else if (v === 2) { x = -x; y = -y; } else if (v === 3) { tmp = x; x = y; y = -tmp; }
+        var w = a6 * x + a7 * y + 1, u = ((a0 * x + a1 * y + a2) / w + 0.5) | 0, vv = ((a3 * x + a4 * y + a5) / w + 0.5) | 0;
+        var x0 = u - hb, x1 = u + hb + 1, y0 = vv - hb, y1 = vv + hb + 1;
+        if (x0 >= 0 && y0 >= 0 && x1 <= W && y1 <= H) sum += I[y1 * W1 + x1] - I[y0 * W1 + x1] - I[y1 * W1 + x0] + I[y0 * W1 + x0];
+      }
+      if (best.length < 8 || sum > best[best.length - 1].score) {
+        best.push({ score: sum, variant: v, k: k });
+        best.sort(function (p, q) { return q.score - p.score; });
+        if (best.length > 8) best.pop();
+      }
+    }
+    return best;
+  };
+  // Reads one camera picture. gray: one brightness byte per pixel. rgba (optional): the colour picture, needed for colour.
+  // Set scanner.average to false to stop adding up looks at the same pattern.
+  Scanner.prototype.read = function (gray, W, H, rgba) {
+    var res = { anchors: [], quad: null, packets: [], kinds: [], fixedDots: 0, contrast: 0, margin: 0, variant: -1, points: null, bits: null, step: -1, colour: false, level: 0, averaged: 0 };
+    var found = this.findAnchors(gray, W, H);
+    res.anchors = found;
+    var quads = candidateQuads(found), pt = [0, 0], n = F.DOTS, M = F.STEPS, self = this;
+    for (var qi = 0; qi < quads.length; qi++) {
+      var q = quads[qi];
+      var h = homography(ANCHORS, [[q[0].x, q[0].y], [q[1].x, q[1].y], [q[2].x, q[2].y], [q[3].x, q[3].y]]);
+      if (!h) continue;
+      if (!res.quad) res.quad = q;
+      project(h, 0, 0, pt); var ox = pt[0], oy = pt[1];
+      project(h, 0.1, 0, pt); var sA = Math.hypot(pt[0] - ox, pt[1] - oy) * 10;
+      project(h, 0, 0.1, pt); var sB = Math.hypot(pt[0] - ox, pt[1] - oy) * 10;
+      var scale = Math.min(sA, sB);
+      // Light and dark levels at each anchor.
+      var white = [0, 0, 0, 0], black = [0, 0, 0, 0], ok = true, k, j, rr = (F.A_CORE + F.A_GAP) / 2;
+      for (k = 0; k < 4; k++) {
+        project(h, ANCHORS[k][0], ANCHORS[k][1], pt);
+        white[k] = sampleAt(gray, W, H, pt[0], pt[1], 0.5 * F.A_CORE * scale);
+        var bs = 0;
+        for (j = 0; j < 8; j++) {
+          project(h, ANCHORS[k][0] + rr * Math.cos(j * Math.PI / 4), ANCHORS[k][1] + rr * Math.sin(j * Math.PI / 4), pt);
+          var bv = sampleAt(gray, W, H, pt[0], pt[1], 0);
+          if (bv < 0) ok = false;
+          bs += bv / 8;
+        }
+        black[k] = bs;
+        if (white[k] < 0 || white[k] - black[k] < 12) ok = false;
+      }
+      if (!ok) continue;
+      res.contrast = (white[0] + white[1] + white[2] + white[3] - black[0] - black[1] - black[2] - black[3]) / 4;
+      var c = { gray: gray, W: W, H: H, h: h, scale: scale, white: white, black: black, pt: pt, rgba: rgba, colour: false,
+        px: new Float32Array(n), py: new Float32Array(n) };
+      if (rgba) {
+        // The colours in the middle of the anchors. If the four differ, colour carries data.
+        var dark = [0, 0, 0], col = [0, 0, 0], refs = [], m, far = 9;
+        for (k = 0; k < 4; k++) for (j = 0; j < 8; j++) {
+          project(h, ANCHORS[k][0] + rr * Math.cos(j * Math.PI / 4), ANCHORS[k][1] + rr * Math.sin(j * Math.PI / 4), pt);
+          if (sampleRGB(rgba, W, H, pt[0], pt[1], 0, col, 0)) { dark[0] += col[0] / 32; dark[1] += col[1] / 32; dark[2] += col[2] / 32; }
+        }
+        for (k = 0; k < 4; k++) {
+          project(h, ANCHORS[k][0], ANCHORS[k][1], pt);
+          sampleRGB(rgba, W, H, pt[0], pt[1], 0.5 * F.A_CORE * scale, col, 0);
+          refs.push(chroma(col, 0, dark, [0, 0, 0]));
+        }
+        for (k = 0; k < 4; k++) for (m = k + 1; m < 4; m++) far = Math.min(far, Math.hypot(refs[k][0] - refs[m][0], refs[k][1] - refs[m][1], refs[k][2] - refs[m][2]));
+        if (far > 0.05) { c.colour = true; c.refs = refs; c.dark = dark; }
+      }
+      var hit = null, lock = this.lock, d, looks = [];
+      var attempt = function (variant, kk) {
+        var Mm = self._measure(c, variant, kk);
+        if (!Mm) return null;
+        var out = self._decode(c, Mm, variant, kk);
+        looks.push({ variant: variant, k: kk, M: Mm });
+        return out.packets.length ? { out: out, variant: variant, k: kk, M: Mm, px: c.px.slice(), py: c.py.slice() } : null;
+      };
+      // First follow the tumble from the last good frame. If that fails twice, search every step.
+      if (lock) { var near = [0, 1, 2, 3, M - 1]; for (d = 0; d < near.length && !hit; d++) hit = attempt(lock.variant, (lock.k + near[d]) % M); }
+      if (!hit && (!lock || this.misses >= 2)) {
+        var cands = this._search(c);
+        for (d = 0; d < cands.length && !hit; d++) hit = attempt(cands[d].variant, cands[d].k);
+      }
+      // Average over time: add this look to earlier looks at the same pattern, and read the sum.
+      if (this.average !== false) {
+        var look = hit ? { variant: hit.variant, k: hit.k, M: hit.M } : null;
+        if (!look && lock && looks.length) {
+          // No clean read. Take the nearby step whose dots are sharpest, so its look can be added up.
+          var bestS = -1;
+          for (d = 0; d < looks.length; d++) {
+            var sc = 0, L = looks[d].M;
+            for (j = 0; j < n; j += 4) sc += Math.max(L.home[j] * 255, L.spot[j * 4], L.spot[j * 4 + 1], L.spot[j * 4 + 2], L.spot[j * 4 + 3]);
+            if (sc > bestS) { bestS = sc; look = looks[d]; }
+          }
+        }
+        if (look) {
+          var acc = this.acc;
+          if (!acc || acc.variant !== look.variant || acc.k !== look.k || acc.colour !== c.colour) acc = this.acc = { variant: look.variant, k: look.k, colour: c.colour, M: newMeasure(c.colour) };
+          var A = acc.M, B = look.M;
+          for (j = 0; j < n; j++) A.home[j] += B.home[j];
+          for (j = 0; j < n * 4; j++) A.spot[j] += B.spot[j];
+          if (c.colour) { for (j = 0; j < n * 3; j++) A.rgbHome[j] += B.rgbHome[j]; for (j = 0; j < n * 12; j++) A.rgbSpot[j] += B.rgbSpot[j]; }
+          A.n++;
+          if (A.n >= 2 && (!hit || hit.out.packets.length < hit.out.want)) {
+            var avg = this._decode(c, A, look.variant, look.k);
+            if (avg.packets.length > (hit ? hit.out.packets.length : 0)) {
+              if (!hit) { this._measure(c, look.variant, look.k); hit = { variant: look.variant, k: look.k, px: c.px.slice(), py: c.py.slice() }; }
+              hit.out = avg; res.averaged = A.n;
+            }
+          }
+        }
+      }
+      if (hit) {
+        this.lock = { variant: hit.variant, k: hit.k }; this.misses = 0;
+        res.quad = q; res.packets = hit.out.packets; res.kinds = hit.out.kinds; res.fixedDots = hit.out.fixedDots; res.level = hit.out.level;
+        res.variant = hit.variant; res.points = { x: hit.px, y: hit.py }; res.bits = hit.out.bits; res.margin = hit.out.margin; res.scale = scale; res.step = hit.k; res.colour = c.colour;
+        return res;
+      }
+    }
+    this.misses = (this.misses || 0) + 1;
+    return res;
+  };
+
+  // ---------- Helpers for message content ----------
+  function sniffImage(b) {
+    if (b[0] === 0xFF && b[1] === 0xD8) return 'image/jpeg';
+    if (b[0] === 0x89 && b[1] === 0x50) return 'image/png';
+    if (b[0] === 0x52 && b[1] === 0x49 && b[8] === 0x57 && b[9] === 0x45) return 'image/webp';
+    if (b[0] === 0x47 && b[1] === 0x49) return 'image/gif';
+    return 'application/octet-stream';
+  }
+
+  var api = {
+    F: F, ANCHORS: ANCHORS, cloudProject: cloudProject, stepTable: stepTable, warmTables: warmTables, cloudStates: cloudStates, sizeAt: sizeAt, TYPE_TEXT: TYPE_TEXT, TYPE_IMAGE: TYPE_IMAGE, TYPE_FILE: TYPE_FILE,
+    packFile: packFile, unpackFile: unpackFile, groupPlan: groupPlan,
+    crc16: crc16, rsEncode: rsEncode, rsDecode: rsDecode, packMessage: packMessage, comboFor: comboFor,
+    Sender: Sender, Receiver: Receiver, Scanner: Scanner, symbolsToPacket: symbolsToPacket, spec: spec, kindsFor: kindsFor, frameOf: frameOf, DIRS: DIRS, REPAIR: REPAIR,
+    homography: homography, project: project, sniffImage: sniffImage
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  root.Pollen = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+</script>
+<script>
+(function () {
+  'use strict';
+  var P = window.Pollen, F = P.F, TAU = Math.PI * 2, NS = F.CLOUD_DOTS;
+  var $ = function (id) { return document.getElementById(id); };
+  var NB = 12;
+  var PALETTES = {
+    pollen: [[255, 210, 63], [255, 159, 28], [255, 248, 225]],
+    tide: [[98, 240, 245], [157, 183, 255], [242, 251, 255]],
+    mist: [[255, 196, 214], [205, 190, 255], [190, 235, 255]],
+    plain: [[255, 255, 255], [255, 255, 255], [255, 255, 255]]
+  };
+  var reduceMotion = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  var current = 'make', downloads = null;
+
+  function fmtBytes(n) { return n < 1024 ? n + ' bytes' : n < 1048576 ? (n / 1024).toFixed(n < 10240 ? 2 : 1) + ' KB' : (n / 1048576).toFixed(2) + ' MB'; }
+  function fmtTime(s) {
+    if (s < 90) return s.toFixed(1) + ' s';
+    var m = Math.round(s / 60);
+    return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min';
+  }
+  function setPill(el, text, state) { el.textContent = text; if (state) el.setAttribute('data-state', state); else el.removeAttribute('data-state'); }
+  function note(el, text) { el.textContent = text; el.hidden = !text; }
+
+  // ================= MAKE =================
+  var make = {
+    mode: 'text', sender: null, fps: 8, palette: 'pollen', hold: true,
+    position: true, colourOn: true, level: 1, prevDir: null, curDir: null, pos: true, colours: [[255, 90, 95], [255, 210, 63], [69, 255, 182], [77, 168, 255]],
+    t0: 0, idx: -1, prev: null, cur: null, mix: 1, step: 0.5, turb: reduceMotion ? 0 : 0.6, soft: 0.6, size: 1, dust: 1, dustGlow: 0.6, fade: 0.35, time: 0, seqNow: 0,
+    imgSource: null, imgFile: null, imgBytes: null, imgType: 2, large: false
+  };
+  var pcanvas = $('pattern'), pctx = pcanvas.getContext('2d');
+  // Each particle keeps its colour, set by where it sits in the cloud, so colours tumble with it.
+  var bucketOf = new Uint8Array(NS), pos = { x: new Float32Array(NS), y: new Float32Array(NS), z: new Float32Array(NS) };
+  var mid = { x: new Float32Array(NS), y: new Float32Array(NS), z: new Float32Array(NS) };
+  (function () {
+    P.cloudProject(0, pos);
+    for (var i = 0; i < NS; i++) { var f = 0.5 + 0.33 * pos.x[i] + 0.21 * pos.y[i] + 0.12 * pos.z[i]; f -= Math.floor(f); bucketOf[i] = Math.floor(f * NB) % NB; }
+  })();
+  // A lit spare particle is only drawn bright where it is clear of every data dot.
+  var KEEP = 0.056, GN = Math.ceil(2.7 / KEEP) + 2, gHead = new Int16Array(GN * GN), gNext = new Int16Array(F.DOTS);
+  function clearSpares(st, k) {
+    var t = P.stepTable(k), i, j;
+    P.cloudProject(k + 0.5, mid);
+    gHead.fill(-1);
+    for (j = 0; j < F.DOTS; j++) { var g = Math.floor((t.x[j] + 1.35) / KEEP) * GN + Math.floor((t.y[j] + 1.35) / KEEP); gNext[j] = gHead[g]; gHead[g] = j; }
+    for (i = 0; i < NS; i++) {
+      if (st[i] !== 3) continue;
+      var cx = Math.floor((mid.x[i] + 1.35) / KEEP), cy = Math.floor((mid.y[i] + 1.35) / KEEP), ok = true;
+      for (var u = -1; u <= 1 && ok; u++) for (var v = -1; v <= 1 && ok; v++) {
+        for (j = gHead[(cx + u) * GN + cy + v]; j >= 0; j = gNext[j]) {
+          var dx = mid.x[i] - t.x[j], dy = mid.y[i] - t.y[j];
+          if (dx * dx + dy * dy < KEEP * KEEP) { ok = false; break; }
+        }
+      }
+      if (!ok) st[i] = 0;
+    }
+    return st;
+  }
+  // One particle picture. soft 0 is a hard shaded ball. soft 1 is a blob that fades out into a halo.
+  // The ball itself fills the middle of the picture; the halo reaches HALO times its radius.
+  var HALO = 1.8;
+  function ballSprite(rgb, soft, flat) {
+    var c = document.createElement('canvas'), n = 96, h = n / 2, r = h / HALO, x = c.getContext('2d');
+    c.width = c.height = n;
+    // flat: one pure colour all the way through, with no white highlight, so a camera can tell the colour.
+    var mid = rgb.join(','), lit = flat ? mid : rgb.map(function (v) { return Math.round(v + (255 - v) * 0.8); }).join(',');
+    var edge = rgb.map(function (v) { return Math.round(v * (flat ? 0.62 : 0.5)); }).join(',');
+    if (soft < 1) {
+      var g = flat ? x.createRadialGradient(h, h, r * 0.3, h, h, r) : x.createRadialGradient(h - r * 0.28, h - r * 0.32, r * 0.05, h, h, r);
+      g.addColorStop(0, 'rgb(' + lit + ')'); g.addColorStop(0.45, 'rgb(' + mid + ')'); g.addColorStop(1, 'rgb(' + edge + ')');
+      x.globalAlpha = 1 - 0.8 * soft; x.fillStyle = g; x.beginPath(); x.arc(h, h, r, 0, TAU); x.fill();
+    }
+    if (soft > 0) {
+      var s = x.createRadialGradient(h, h, 0, h, h, h);
+      s.addColorStop(0, 'rgba(' + lit + ',1)'); s.addColorStop(0.3, 'rgba(' + mid + ',0.96)'); s.addColorStop(1 / HALO, 'rgba(' + mid + ',0.42)'); s.addColorStop(1, 'rgba(' + mid + ',0)');
+      x.globalAlpha = soft; x.fillStyle = s; x.fillRect(0, 0, n, n);
+    }
+    return c;
+  }
+  var sprites = { key: '', balls: [], core: null };
+  function palRgb(name, phase) {
+    var st = PALETTES[name], s = (phase % 1) * 3, i = Math.floor(s) % 3, f = s - Math.floor(s), a = st[i], b = st[(i + 1) % 3];
+    return [Math.round(a[0] + (b[0] - a[0]) * f), Math.round(a[1] + (b[1] - a[1]) * f), Math.round(a[2] + (b[2] - a[2]) * f)];
+  }
+  function getSprites(palette, time, soft) {
+    var key = palette + ':' + Math.floor(time / 150) + ':' + soft;
+    if (key !== sprites.key) {
+      sprites.key = key; sprites.balls = [];
+      for (var b = 0; b < NB; b++) sprites.balls.push(ballSprite(palRgb(palette, b / NB + time * 0.00003), soft));
+    }
+    return sprites;
+  }
+  var colourSprites = { key: '', balls: [] };
+  function getColourSprites(colours, soft) {
+    var key = colours.join(';') + ':' + soft;
+    if (key !== colourSprites.key) { colourSprites.key = key; colourSprites.balls = colours.map(function (c) { return ballSprite(c, soft, true); }); }
+    return colourSprites.balls;
+  }
+  // Draws one frame of the pattern. S is the canvas size in pixels.
+  // st.step is how far the cloud has tumbled. st.prev and st.cur say what each particle is:
+  // 0 dust, 1 data dot unlit, 2 data dot lit, 3 spare particle lit, 4 to 7 data dot in colour 0 to 3.
+  // st.colours: the 4 data colours, when colour carries the data. They are also shown in the middle of the anchors.
+  // st.pos: position carries data. Then st.prevDir and st.curDir say which way each data dot is shifted (0 none, 1 to 4).
+  // st.turb (0 to 1) is the strength of the swirl that carries the dust around like smoke.
+  // Data dots are held almost still so the scanner can find them.
+  // st.soft, st.size, st.dust and st.dustGlow only change the look: soft edges, particle size, how much dust and how bright.
+  var DX = new Float32Array(NS), DY = new Float32Array(NS), PU = new Float32Array(NS), BK = new Uint8Array(NS), LV = new Float32Array(NS);
+  var LEVEL = [0, 0, 1, 0.7, 1, 1, 1, 1], LOOSE = [1, 0, 0, 0.12, 0, 0, 0, 0];
+  function drawPattern(ctx, S, st) {
+    var U = S / 2 / F.STAGE, c = S / 2, i, u, v, z, r, T = st.turb || 0, tt = st.time * 0.0004;
+    var soft = st.soft || 0, size = st.size || 1, dustN = Math.round((st.dust == null ? 1 : st.dust) * 100), glow = st.dustGlow == null ? 0.6 : st.dustGlow;
+    P.cloudProject(st.step, pos);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#0A1020';
+    ctx.fillRect(0, 0, S, S);
+    var cols = st === make ? make.active : st.colours || null, posOn = !!st.pos, pd = st.prevDir, cd = st.curDir, SH = F.POS_SHIFT, D = P.DIRS;
+    if (soft > 0 && !cols) { // a faint haze behind the cloud (left out in colour mode, where it would tint the dots)
+      var hz = ctx.createRadialGradient(c, c, 0, c, c, 1.25 * U);
+      hz.addColorStop(0, 'rgba(255,255,255,' + (0.07 * soft).toFixed(3) + ')'); hz.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = hz; ctx.fillRect(0, 0, S, S);
+    }
+    var prev = st.prev, cur = st.cur, mix = st.mix, X = pos.x, Y = pos.y, Z = pos.z, r0 = (posOn ? F.POS_DOT_R : F.DOT_R) * U * size;
+    for (i = 0; i < NS; i++) {
+      var x = X[i], y = Y[i], p = prev[i], q = cur[i];
+      LV[i] = LEVEL[p] + (LEVEL[q] - LEVEL[p]) * mix;
+      if (T > 0) {
+        var wx = x + 0.22 * Math.sin(3.1 * y + 1.1 * tt), wy = y + 0.22 * Math.sin(2.7 * x - 0.8 * tt);
+        var a = 2.1 * wx + 1.3 * wy + 0.7 * tt, b = -1.7 * wx + 2.6 * wy - 0.9 * tt + 1.3, e = 4.3 * wx - 3.1 * wy + 1.3 * tt + 4.1;
+        var ca = Math.cos(a), cb = Math.cos(b), ce = Math.cos(e);
+        var w = LOOSE[p] + (LOOSE[q] - LOOSE[p]) * mix, amp = T * ((posOn ? 0.0015 : 0.006) + 0.16 * w);
+        x += amp * 0.5 * (0.585 * ca + 0.78 * cb - 0.434 * ce);
+        y -= amp * 0.5 * (0.945 * ca - 0.51 * cb + 0.602 * ce);
+        PU[i] = 1 + T * (0.07 + 0.2 * w) * Math.sin(a + e);
+        BK[i] = Math.floor(((bucketOf[i] / NB + T * 0.45 * (0.5 + 0.5 * Math.sin(b + 0.8 * Math.sin(a)))) % 1) * NB) % NB;
+        // Keep drifting particles clear of the anchors.
+        if (x * x + y * y > 1.2) { var ax = Math.abs(x) - 1, ay = Math.abs(y) - 1; if (ax * ax + ay * ay < 0.045) { x = X[i]; y = Y[i]; } }
+      } else { PU[i] = 1; BK[i] = bucketOf[i]; }
+      if (posOn) { // a data dot slides from its old shifted place to its new one
+        var d0 = pd[i], d1 = cd[i];
+        if (d0 || d1) {
+          var sx0 = d0 ? D[d0 - 1][0] : 0, sy0 = d0 ? D[d0 - 1][1] : 0, sx1 = d1 ? D[d1 - 1][0] : 0, sy1 = d1 ? D[d1 - 1][1] : 0;
+          x += SH * (sx0 + (sx1 - sx0) * mix); y += SH * (sy0 + (sy1 - sy0) * mix);
+        }
+      }
+      DX[i] = c + U * x; DY[i] = c + U * y;
+    }
+    // Dust: every particle that is not a data dot, far ones dimmer than near ones. Kept tiny so it never reads as a lit dot.
+    for (var pass = 0; pass < 2; pass++) {
+      ctx.fillStyle = 'rgba(255,255,255,' + ((pass ? 0.7 : 0.33) * glow).toFixed(3) + ')';
+      ctx.beginPath();
+      for (i = 0; i < NS; i++) {
+        z = Z[i]; if ((z >= 0) !== !!pass) continue;
+        var data = cur[i] !== 0 && cur[i] !== 3;
+        if (!data && i % 100 >= dustN) continue;
+        u = DX[i]; v = DY[i]; r = r0 * (data ? 0.3 : 0.24) * P.sizeAt(z) * (data ? 1 : PU[i]);
+        if (data) continue; // data specks are drawn below at a fixed strength
+        ctx.moveTo(u + r, v); ctx.arc(u, v, r, 0, TAU);
+      }
+      ctx.fill();
+    }
+    // Unlit data dots: a small speck, always the same strength.
+    ctx.fillStyle = 'rgba(255,255,255,0.32)';
+    ctx.beginPath();
+    for (i = 0; i < NS; i++) {
+      if (cur[i] !== 1 && cur[i] !== 2) continue;
+      u = DX[i]; v = DY[i]; r = F.DOT_R * U * 0.3 * P.sizeAt(Z[i]);
+      ctx.moveTo(u + r, v); ctx.arc(u, v, r, 0, TAU);
+    }
+    ctx.fill();
+    // Lit particles: data dots at full strength, spares a little fainter.
+    var sp = cols ? null : getSprites(st.palette, st.time, soft), csp = cols ? getColourSprites(cols, soft) : null;
+    for (i = 0; i < NS; i++) {
+      var lv = LV[i];
+      if (lv <= 0.01) continue;
+      r = r0 * (0.3 + 0.7 * lv) * P.sizeAt(Z[i]) * PU[i] * HALO;
+      var al = lv >= 1 ? 1 : 0.3 + 0.7 * lv;
+      if (!cols) { ctx.globalAlpha = al; ctx.drawImage(sp.balls[BK[i]], DX[i] - r, DY[i] - r, r * 2, r * 2); continue; }
+      // Colour mode: a data dot shows its colour. When it changes colour, the old one fades out as the new one fades in.
+      var pk = prev[i], qk = cur[i], spare = csp[bucketOf[i] & 3];
+      var was = pk >= 4 ? csp[pk - 4] : pk === 3 ? spare : null, now = qk >= 4 ? csp[qk - 4] : qk === 3 ? spare : null;
+      if (was && now && was !== now && mix < 1) {
+        ctx.globalAlpha = al * (1 - mix); ctx.drawImage(was, DX[i] - r, DY[i] - r, r * 2, r * 2);
+        ctx.globalAlpha = al * mix; ctx.drawImage(now, DX[i] - r, DY[i] - r, r * 2, r * 2);
+      } else { ctx.globalAlpha = al; ctx.drawImage(now || was, DX[i] - r, DY[i] - r, r * 2, r * 2); }
+    }
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = (F.A_OUT - F.A_GAP) * U;
+    for (i = 0; i < 4; i++) {
+      u = c + U * P.ANCHORS[i][0]; v = c + U * P.ANCHORS[i][1];
+      ctx.beginPath(); ctx.arc(u, v, (F.A_OUT + F.A_GAP) / 2 * U, 0, TAU); ctx.stroke();
+      // In colour mode the middle of anchor i shows data colour i. The scanner learns the colours from here.
+      ctx.fillStyle = cols ? 'rgb(' + cols[i].join(',') + ')' : '#FFFFFF';
+      ctx.beginPath(); ctx.arc(u, v, F.A_CORE * U, 0, TAU); ctx.fill();
+    }
+  }
+  function isStatic() { return make.sender && make.sender.blocks === 1 && make.hold; }
+  function advance(now) {
+    var stat = isStatic(), period = 1000 / make.fps, t = now - make.t0;
+    var idx = stat ? 0 : Math.max(0, Math.floor(t / period)) % 8388608;
+    if (idx !== make.idx || !make.cur) {
+      var frame = make.sender.frame(idx), st = P.cloudStates(frame, idx);
+      clearSpares(st.kind, frame.k);
+      make.prev = make.cur || st.kind; make.cur = st.kind; make.prevDir = make.curDir || st.dir; make.curDir = st.dir; make.idx = idx; make.seqNow = idx;
+      $('frameInfo').textContent = stat ? 'one pattern, no changes' : 'frame ' + idx;
+    }
+    make.mix = stat || reduceMotion ? 1 : Math.min(1, (t - idx * period) / (period * Math.max(0.05, make.fade)));
+    // The cloud tumbles one step for each frame, smoothly.
+    make.step = stat ? 0.5 : (idx % F.STEPS) + (t - idx * period) / period;
+    make.time = now;
+  }
+  function sizePattern() {
+    var css = pcanvas.clientWidth || 360, dpr = Math.min(window.devicePixelRatio || 1, 3);
+    var S = Math.max(360, Math.min(1080, Math.round(css * dpr)));
+    if (pcanvas.width !== S) { pcanvas.width = S; pcanvas.height = S; }
+  }
+  // Message bytes carried by one frame with the current settings: one packet per layer in use.
+  function frameBytes() { var k = P.kindsFor(make.position, make.colourOn); return P.spec(k[0], make.level).BLOCK * k.length; }
+  function updateFacts() {
+    var s = make.sender; if (!s) return;
+    var K = s.blocks, stat = isStatic();
+    $('factSize').textContent = fmtBytes(s.len);
+    $('factBlocks').textContent = K;
+    var secs = (K * 1.05 / s.specs.length + s.groups) / make.fps;
+    $('repairNote').textContent = s.block + ' message bytes in each packet, ' + s.specs[0].NSYM + ' repair bytes. About ' + Math.round(frameBytes() * make.fps) + ' bytes a second at this speed.';
+    $('factTime').textContent = K === 1 ? 'one frame' : fmtTime(secs);
+    note($('longNote'), K > 1 && secs > 120 ? 'This is a long transfer. The scanner must watch the pattern for the whole time. Raise the speed or pick a smaller size to shorten it.' : '');
+    $('holdRow').hidden = K !== 1;
+    setPill($('modePill'), stat ? 'Static' : 'Animated', stat ? 'good' : 'busy');
+    $('btnSavePng').hidden = !(stat && downloads);
+  }
+  function rebuild() {
+    var bytes;
+    if (make.mode === 'text') bytes = P.packMessage(P.TYPE_TEXT, new TextEncoder().encode($('msgText').value));
+    else { if (!make.imgBytes) return; bytes = P.packMessage(make.imgType, make.imgBytes); }
+    if (bytes.length > F.MAX_BYTES) {
+      note($('makeError'), 'This is too large to send. The limit is 16 MB and this is ' + fmtBytes(bytes.length) + '. Pick a smaller size.');
+      return;
+    }
+    note($('makeError'), '');
+    make.sender = new P.Sender(bytes, { position: make.position, colour: make.colourOn, level: make.level });
+    make.active = make.colourOn ? make.colours : null; make.pos = make.position;
+    make.cur = null; make.curDir = null; make.idx = -1; make.t0 = performance.now();
+    updateFacts();
+  }
+  var rebuildTimer = 0;
+  function rebuildSoon() { clearTimeout(rebuildTimer); rebuildTimer = setTimeout(rebuild, 200); }
+
+  function dataUrlBytes(u) {
+    var bin = atob(u.slice(u.indexOf(',') + 1)), out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function samplePicture() {
+    var c = document.createElement('canvas'); c.width = 256; c.height = 192;
+    var x = c.getContext('2d'), g = x.createLinearGradient(0, 0, 0, 192);
+    g.addColorStop(0, '#12224A'); g.addColorStop(0.6, '#F29E4C'); g.addColorStop(1, '#F7D58B');
+    x.fillStyle = g; x.fillRect(0, 0, 256, 192);
+    x.fillStyle = '#FFE9A8'; x.beginPath(); x.arc(176, 104, 30, 0, TAU); x.fill();
+    x.fillStyle = '#1E3A5F'; x.beginPath(); x.moveTo(0, 150); x.quadraticCurveTo(70, 96, 140, 146); x.quadraticCurveTo(200, 112, 256, 140); x.lineTo(256, 192); x.lineTo(0, 192); x.fill();
+    x.fillStyle = '#0F2238'; x.beginPath(); x.moveTo(0, 172); x.quadraticCurveTo(90, 138, 170, 170); x.quadraticCurveTo(220, 158, 256, 172); x.lineTo(256, 192); x.lineTo(0, 192); x.fill();
+    return c;
+  }
+  var previewUrl = null, fitToken = 0, webpOK = null;
+  function canWebp() {
+    if (webpOK === null) {
+      try { var c = document.createElement('canvas'); c.width = c.height = 2; webpOK = c.toDataURL('image/webp').indexOf('data:image/webp') === 0; } catch (e) { webpOK = false; }
+    }
+    return webpOK;
+  }
+  function showPicture(bytes, mime, text) {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    $('imgPreview').src = previewUrl;
+    $('imgNote').textContent = text;
+    rebuild();
+  }
+  // Finds the largest, most detailed version of the picture that fits in `budget` bytes.
+  async function fitPicture(src, sw, sh, budget, token) {
+    var longest = Math.max(sw, sh), canvases = {}, mime = canWebp() ? 'image/webp' : 'image/jpeg';
+    function enc(side, q) {
+      var c = canvases[side];
+      if (!c) {
+        var s = Math.min(1, side / longest);
+        c = canvases[side] = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(sw * s)); c.height = Math.max(1, Math.round(sh * s));
+        var x = c.getContext('2d'); x.fillStyle = '#FFFFFF'; x.fillRect(0, 0, c.width, c.height); x.drawImage(src, 0, 0, c.width, c.height);
+      }
+      return new Promise(function (res) {
+        c.toBlob(function (b) {
+          if (b) res({ bytes: null, blob: b, size: b.size, w: c.width, h: c.height, mime: b.type || mime });
+          else { var d = dataUrlBytes(c.toDataURL('image/jpeg', q)); res({ bytes: d, blob: null, size: d.length, w: c.width, h: c.height, mime: 'image/jpeg' }); }
+        }, mime, q);
+      });
+    }
+    if (!budget) return enc(96, 0.5);
+    var first = Math.min(longest, 2048);
+    var sides = [first].concat([1600, 1280, 1024, 800, 640, 512, 384, 256, 192, 128, 96, 64].filter(function (v) { return v < first; }));
+    var i = 0, r = await enc(sides[0], 0.6);
+    if (token !== fitToken) return null;
+    if (r.size > budget) { var est = sides[0] * Math.sqrt(budget / r.size) * 0.95; while (i < sides.length - 1 && sides[i] > est) i++; }
+    for (;;) {
+      var lo = 0.3, hi = 0.92, best = null;
+      for (var k = 0; k < 5; k++) {
+        var q = (lo + hi) / 2;
+        r = await enc(sides[i], q);
+        if (token !== fitToken) return null;
+        if (r.size <= budget) { best = r; lo = q; } else hi = q;
+      }
+      if (best) return best;
+      if (i >= sides.length - 1) return enc(sides[i], 0.3);
+      i++;
+    }
+  }
+  function refreshImage() {
+    var src = make.imgSource; if (!src) return;
+    var token = ++fitToken, sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height, plan = $('imgPlan').value;
+    if (plan === 'orig') { // the exact bytes, with the file's name and type
+      var f = make.imgFile || { name: 'sample-picture.png', type: 'image/png', bytes: dataUrlBytes(src.toDataURL('image/png')) };
+      make.imgType = P.TYPE_FILE; make.imgBytes = P.packFile(f.name, f.type, f.bytes);
+      showPicture(f.bytes, f.type, 'Sent untouched: ' + sw + ' by ' + sh + ' pixels, ' + (f.type.replace('image/', '').toUpperCase() || 'file') + ', ' + fmtBytes(f.bytes.length) + '. The receiver gets the exact file.');
+      return;
+    }
+    var budget = plan === 'tiny' ? 0 : Math.max(600, Math.floor(+plan * make.fps * frameBytes() / 1.06) - 80);
+    $('imgNote').textContent = 'Fitting the picture to the time.';
+    fitPicture(src, sw, sh, budget, token).then(function (r) {
+      if (!r || token !== fitToken) return null;
+      return (r.bytes ? Promise.resolve(r.bytes) : r.blob.arrayBuffer().then(function (b) { return new Uint8Array(b); })).then(function (bytes) {
+        if (token !== fitToken) return;
+        make.imgType = P.TYPE_IMAGE; make.imgBytes = bytes;
+        var shrunk = r.w < sw ? 'Shrunk from ' + sw + ' by ' + sh + ' to ' : 'Sent at full size, ';
+        showPicture(bytes, r.mime, shrunk + r.w + ' by ' + r.h + ' pixels, ' + r.mime.replace('image/', '').toUpperCase() + ', ' + fmtBytes(bytes.length) + '.');
+      });
+    }).catch(function () { note($('makeError'), 'The picture could not be prepared. Try another picture.'); });
+  }
+  var refitTimer = 0;
+  function refitSoon() { clearTimeout(refitTimer); refitTimer = setTimeout(function () { if (make.mode === 'image' && /^\d+$/.test($('imgPlan').value)) refreshImage(); }, 400); }
+  function setMode(mode) {
+    make.mode = mode;
+    $('typeText').setAttribute('aria-pressed', mode === 'text');
+    $('typeImage').setAttribute('aria-pressed', mode === 'image');
+    $('textBox').hidden = mode !== 'text';
+    $('imageBox').hidden = mode !== 'image';
+    if (mode === 'image') { if (!make.imgSource) make.imgSource = samplePicture(); refreshImage(); } else rebuild();
+  }
+  $('typeText').addEventListener('click', function () { setMode('text'); });
+  $('typeImage').addEventListener('click', function () { setMode('image'); });
+  $('msgText').addEventListener('input', rebuildSoon);
+  $('imgPlan').addEventListener('change', refreshImage);
+  $('fileImage').addEventListener('change', function (e) {
+    var f = e.target.files && e.target.files[0]; if (!f) return;
+    var img = new Image(), url = URL.createObjectURL(f);
+    img.onload = function () {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var bytes = new Uint8Array(reader.result);
+        make.imgSource = img; make.imgFile = { name: f.name || 'picture', type: f.type || P.sniffImage(bytes), bytes: bytes };
+        $('imgName').textContent = f.name || 'Your picture'; note($('makeError'), ''); refreshImage();
+      };
+      reader.onerror = function () { note($('makeError'), 'That file could not be read. Try choosing it again.'); };
+      reader.readAsArrayBuffer(f);
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); note($('makeError'), 'That file could not be opened as a picture. Try a JPEG or PNG.'); };
+    img.src = url; e.target.value = '';
+  });
+  $('speed').addEventListener('input', function () {
+    make.fps = +this.value; $('speedVal').textContent = this.value;
+    make.t0 = performance.now() - Math.max(0, make.idx) * (1000 / make.fps); updateFacts(); refitSoon();
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.swatch[data-pal]'), function (b) {
+    b.addEventListener('click', function () {
+      make.palette = b.getAttribute('data-pal');
+      Array.prototype.forEach.call(document.querySelectorAll('.swatch[data-pal]'), function (o) { o.setAttribute('aria-pressed', o === b); });
+    });
+  });
+  // What carries the data: brightness (1 bit a dot) or colour (2 bits a dot), and which 4 colours.
+  function hex(c) { return '#' + c.map(function (v) { return ('0' + v.toString(16)).slice(-2); }).join(''); }
+  function brighten(h) { // any picked colour is scaled up so its strongest channel is full: the scanner needs bright dots
+    var c = [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)], m = Math.max(c[0], c[1], c[2]);
+    return m ? c.map(function (v) { return Math.round(v * 255 / m); }) : [255, 255, 255];
+  }
+  function mixOf(c) { var s = c[0] + c[1] + c[2]; return [c[0] / s, c[1] / s, c[2] / s]; }
+  function checkColours() {
+    var worst = 9, pair = '';
+    for (var a = 0; a < 4; a++) for (var b = a + 1; b < 4; b++) {
+      var p = mixOf(make.colours[a]), q = mixOf(make.colours[b]), d = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+      if (d < worst) { worst = d; pair = (a + 1) + ' and ' + (b + 1); }
+    }
+    note($('colourWarn'), worst < 0.1 ? 'Colours ' + pair + ' are too alike. The scanner may mix them up. Pick colours that differ more.' : '');
+  }
+  function showColours() { for (var i = 0; i < 4; i++) $('col' + i).value = hex(make.colours[i]); checkColours(); }
+  function setLayers() {
+    make.position = $('layPos').checked; make.colourOn = $('layCol').checked; make.level = +$('repair').value;
+    $('colourBox').hidden = !make.colourOn; $('paletteBox').hidden = make.colourOn;
+    if (make.mode === 'image' && /^\d+$/.test($('imgPlan').value)) refreshImage(); else rebuild();
+  }
+  $('layPos').addEventListener('change', setLayers);
+  $('layCol').addEventListener('change', setLayers);
+  $('repair').addEventListener('change', setLayers);
+  [0, 1, 2, 3].forEach(function (i) {
+    $('col' + i).addEventListener('input', function () { make.colours[i] = brighten(this.value); checkColours(); });
+    $('col' + i).addEventListener('change', function () { make.colours[i] = brighten(this.value); this.value = hex(make.colours[i]); checkColours(); });
+  });
+  var COLOUR_SETS = {
+    bright: [[255, 90, 95], [255, 210, 63], [69, 255, 182], [77, 168, 255]],
+    candy: [[255, 110, 199], [255, 179, 71], [125, 249, 255], [178, 141, 255]],
+    primary: [[255, 64, 64], [255, 224, 64], [64, 255, 112], [64, 128, 255]]
+  };
+  Array.prototype.forEach.call(document.querySelectorAll('[data-set]'), function (b) {
+    b.addEventListener('click', function () { make.colours = COLOUR_SETS[b.getAttribute('data-set')].map(function (c) { return c.slice(); }); make.active = make.colourOn ? make.colours : null; showColours(); });
+  });
+  showColours();
+  $('layPos').checked = make.position; $('layCol').checked = make.colourOn; $('repair').value = make.level;
+  $('colourBox').hidden = !make.colourOn; $('paletteBox').hidden = make.colourOn;
+  // Look sliders: each maps a 0 to 100 slider (or a percentage) onto one drawing setting.
+  var LOOK = [['turb', 'turb', 100], ['soft', 'soft', 100], ['psize', 'size', 100], ['dust', 'dust', 100], ['dustGlow', 'dustGlow', 100], ['fade', 'fade', 100]];
+  var LOOK_START = {};
+  LOOK.forEach(function (d) {
+    var el = $(d[0]);
+    LOOK_START[d[1]] = make[d[1]];
+    el.value = Math.round(make[d[1]] * d[2]); $(d[0] + 'Val').textContent = el.value;
+    el.addEventListener('input', function () { make[d[1]] = this.value / d[2]; $(d[0] + 'Val').textContent = this.value; });
+  });
+  $('btnLookReset').addEventListener('click', function () {
+    LOOK.forEach(function (d) { make[d[1]] = LOOK_START[d[1]]; $(d[0]).value = Math.round(make[d[1]] * d[2]); $(d[0] + 'Val').textContent = $(d[0]).value; });
+  });
+  $('hold').addEventListener('change', function () { make.hold = this.checked; make.cur = null; make.curDir = null; make.idx = -1; make.t0 = performance.now(); updateFacts(); });
+  function setLarge(on) {
+    make.large = on; $('stage').classList.toggle('large', on); $('stageClose').hidden = !on;
+    setTimeout(sizePattern, 30);
+  }
+  $('btnLarge').addEventListener('click', function () { setLarge(true); });
+  $('stageClose').addEventListener('click', function () { setLarge(false); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && make.large) setLarge(false); });
+  window.addEventListener('resize', function () { sizePattern(); scan.mapKey = ''; });
+  $('btnSavePng').addEventListener('click', function () {
+    if (!downloads || !make.cur) return;
+    var c = document.createElement('canvas'); c.width = 1400; c.height = 1400;
+    drawPattern(c.getContext('2d'), 1400, { step: make.step, turb: make.turb, soft: make.soft, size: make.size, dust: make.dust, dustGlow: make.dustGlow, colours: make.active, pos: make.pos, prevDir: make.curDir, curDir: make.curDir, time: make.time, palette: make.palette, mix: 1, prev: make.cur, cur: make.cur });
+    c.toBlob(function (blob) {
+      downloads.save({ filename: 'pollen-pattern.png', data: blob }).then(function () { note($('saveNote'), 'Saved.'); })
+        .catch(function (err) { note($('saveNote'), err && err.code === 'declined' ? '' : 'The picture could not be saved here.'); });
+    }, 'image/png');
+  });
+
+  // ================= SCAN =================
+  var view = $('view'), vctx = view.getContext('2d', { willReadFrequently: true }), video = $('clipVideo');
+  var scan = {
+    source: null, receiver: new P.Receiver(), scanner: new P.Scanner(), stats: null, last: null, session: '',
+    note: '', pump: 0, lastUI: 0, mapKey: '', resultUrl: null, resultBlob: null, resultName: '', resultText: '', shown: false, auto: false, stream: null
+  };
+  function resetStats() { scan.stats = { seen: 0, read: 0, unclear: 0, fixSum: 0, fixLast: 0, contrast: 0, margin: 0, tilt: 0, kind: '', level: '', avg: 0, anchors: 0, tFirst: 0, tDone: 0 }; }
+  resetStats();
+  function clearResult() {
+    scan.shown = false; scan.resultText = ''; scan.resultBlob = null;
+    if (scan.resultUrl) { URL.revokeObjectURL(scan.resultUrl); scan.resultUrl = null; }
+    $('resultText').hidden = false; $('resultText').textContent = 'Nothing received yet.'; $('resultText').className = 'partial';
+    $('resultImg').hidden = true; $('resultMeta').hidden = true; $('btnCopy').hidden = true; $('btnSaveImg').hidden = true; note($('copyNote'), '');
+  }
+  function showResult() {
+    var m = scan.receiver.message, type = m[0], payload = m.subarray(1);
+    scan.shown = true;
+    if (type === P.TYPE_TEXT) {
+      scan.resultText = new TextDecoder().decode(payload);
+      $('resultText').textContent = scan.resultText || '(empty text)'; $('resultText').className = '';
+      $('btnCopy').hidden = false;
+    } else if (type === P.TYPE_IMAGE || type === P.TYPE_FILE) {
+      var f = type === P.TYPE_FILE ? P.unpackFile(payload) : { name: '', mime: '', bytes: payload };
+      var mime = f.mime || P.sniffImage(f.bytes), kind = mime.replace('image/', '').toUpperCase();
+      var ext = mime === 'image/webp' ? 'webp' : mime === 'image/png' ? 'png' : mime === 'image/gif' ? 'gif' : 'jpg';
+      scan.resultBlob = new Blob([f.bytes.slice()], { type: mime });
+      scan.resultName = f.name || 'pollen-picture.' + ext;
+      var label = (f.name ? f.name + ', ' : '') + fmtBytes(f.bytes.length), meta = $('resultMeta'), img = $('resultImg');
+      meta.textContent = label; meta.hidden = false;
+      $('btnSaveImg').textContent = type === P.TYPE_FILE ? 'Save file' : 'Save picture';
+      $('btnSaveImg').hidden = !downloads;
+      if (mime.indexOf('image/') === 0) {
+        scan.resultUrl = URL.createObjectURL(scan.resultBlob);
+        img.onload = function () {
+          meta.textContent = (f.name ? f.name + ', ' : '') + img.naturalWidth + ' by ' + img.naturalHeight + ' pixels, ' + kind + ', ' + fmtBytes(f.bytes.length);
+          img.style.imageRendering = img.naturalWidth > 256 ? 'auto' : 'pixelated';
+        };
+        img.onerror = function () { img.hidden = true; $('resultText').hidden = false; $('resultText').className = ''; $('resultText').textContent = 'File received and checked. This browser cannot show this picture type.'; };
+        img.src = scan.resultUrl; img.hidden = false; $('resultText').hidden = true;
+      } else {
+        $('resultText').textContent = 'File received and checked.'; $('resultText').className = '';
+      }
+    } else {
+      $('resultText').textContent = 'Unknown content type ' + type + ', ' + fmtBytes(payload.length) + '.'; $('resultText').className = '';
+    }
+  }
+  function partialPreview() {
+    var rc = scan.receiver, b0 = rc.blocks ? rc.blockData(0) : null;
+    if (!b0) return rc.blocks ? 'Collecting packets.' : null;
+    if (b0[0] === P.TYPE_IMAGE) return 'A picture is arriving.';
+    if (b0[0] === P.TYPE_FILE) return 'A file is arriving.';
+    if (b0[0] !== P.TYPE_TEXT || rc.blocks > 2000) return 'Collecting packets.';
+    var dec = new TextDecoder(), out = '';
+    for (var c = 0; c < rc.blocks; c++) {
+      var d = rc.blockData(c);
+      if (d) out += dec.decode(d.subarray(c === 0 ? 1 : 0, Math.min(rc.block, rc.len - c * rc.block))).split(String.fromCharCode(65533)).join('');
+      else out += ' ░░░░░░ ';
+    }
+    return out;
+  }
+  var KIND_NAME = ['Brightness', 'Colour', 'Position', 'Position and colour', 'Position and colour'], LEVEL_NAME = ['Light', 'Normal', 'Strong', 'Maximum'];
+  function processFrame(rgba, W, H, now) {
+    scan.scanner.average = $('avgTime').checked;
+    var gray = scan.scanner.grayFromRGBA(rgba, W, H), r = scan.scanner.read(gray, W, H, rgba), s = scan.stats, took = false;
+    s.seen++; s.anchors = r.anchors.length; scan.last = r;
+    for (var i = 0; i < r.packets.length; i++) {
+      var out = scan.receiver.push(r.packets[i]), key = scan.receiver.id + ':' + scan.receiver.len + ':' + scan.receiver.block;
+      if (out === 'bad') { scan.note = 'The message failed its final check. Starting again.'; scan.session = ''; resetStats(); clearResult(); return r; }
+      if (key !== scan.session && out !== 'other') { scan.session = key; resetStats(); s = scan.stats; s.seen = 1; s.anchors = r.anchors.length; s.tFirst = now; clearResult(); }
+      if (out !== 'other') took = true;
+    }
+    if (took) {
+      s.read++; s.fixSum += r.fixedDots; s.fixLast = r.fixedDots; s.contrast = r.contrast; s.margin = r.margin; s.tilt = r.step; scan.note = '';
+      s.kind = KIND_NAME[r.kinds[0]]; s.level = LEVEL_NAME[r.level]; if (r.averaged) s.avg++;
+      if (scan.receiver.done && !s.tDone) s.tDone = now;
+      if (scan.receiver.done && !scan.shown) showResult();
+    } else if (r.quad && !r.packets.length) s.unclear++;
+    return r;
+  }
+  function drawOverlay(r, W) {
+    if (!r) return;
+    var i;
+    vctx.lineWidth = Math.max(2, W / 200);
+    vctx.strokeStyle = r.packets.length ? '#4ADE80' : '#FFD23F';
+    for (i = 0; i < r.anchors.length; i++) { vctx.beginPath(); vctx.arc(r.anchors[i].x, r.anchors[i].y, r.anchors[i].size * 0.72, 0, TAU); vctx.stroke(); }
+    if (r.quad) {
+      vctx.globalAlpha = 0.7; vctx.beginPath(); vctx.moveTo(r.quad[0].x, r.quad[0].y);
+      for (i = 1; i < 4; i++) vctx.lineTo(r.quad[i].x, r.quad[i].y);
+      vctx.closePath(); vctx.stroke(); vctx.globalAlpha = 1;
+    }
+    if (r.packets.length && r.points) {
+      var d = Math.max(2, r.scale * F.DOT_R * 0.6);
+      vctx.fillStyle = '#4ADE80';
+      for (i = 0; i < F.DOTS; i++) if (r.kinds[0] > 0 || r.bits[i]) vctx.fillRect(r.points.x[i] - d / 2, r.points.y[i] - d / 2, d, d);
+    }
+  }
+  function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+  // Share of the blocks from a up to b that are ready. Wide ranges are sampled, so huge files stay fast.
+  function mapShare(rc, a, b) {
+    if (rc.done) return 1;
+    var stride = Math.max(1, Math.ceil((b - a) / 32)), n = 0, hit = 0;
+    for (var k = a; k < b; k += stride) { n++; if (rc.isSolved(k)) hit++; }
+    return n ? hit / n : 0;
+  }
+  function drawMap() {
+    var c = $('blockMap'), rc = scan.receiver, K = rc.blocks || 0, cssW = c.clientWidth || 300, bundled = K > 400, N = K, cell = 16, per;
+    // Small messages: one square per block. Large ones: the same grid of about 400 squares, each standing for a run of blocks.
+    if (bundled) { cell = Math.max(4, Math.floor(Math.sqrt(cssW * 110 / 400))); per = Math.max(1, Math.floor(cssW / cell)); N = Math.min(K, per * Math.max(1, Math.round(400 / per))); }
+    else if (N) cell = Math.max(4, Math.min(16, Math.floor(Math.sqrt(cssW * 110 / N))));
+    per = Math.max(1, Math.floor(cssW / cell));
+    var key = K + ':' + (rc.done ? 'done' : rc.solved) + ':' + c.clientWidth + ':' + cssVar('--accent');
+    if (key === scan.mapKey) return;
+    scan.mapKey = key;
+    $('mapNote').textContent = bundled ? 'Each square is about ' + Math.round(K / N) + ' blocks of the message. It fills in as they arrive.' : 'Each square is one block of the message. A filled square is ready.';
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    
+    var rows = Math.max(1, Math.ceil(N / per));
+    c.width = Math.round(cssW * dpr); c.height = Math.round(rows * cell * dpr); c.style.height = rows * cell + 'px';
+    var x = c.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, cssW, rows * cell);
+    var on = cssVar('--accent'), off = cssVar('--line'), gap = cell > 6 ? 2 : 1;
+    for (var i = 0; i < N; i++) {
+      var px = (i % per) * cell, py = Math.floor(i / per) * cell, a = Math.floor(i * K / N), frac = mapShare(rc, a, Math.max(a + 1, Math.floor((i + 1) * K / N)));
+      x.globalAlpha = 1; x.fillStyle = off; x.fillRect(px, py, cell - gap, cell - gap);
+      if (frac > 0) { x.globalAlpha = frac >= 1 ? 1 : 0.15 + 0.6 * frac; x.fillStyle = on; x.fillRect(px, py, cell - gap, cell - gap); }
+    }
+    x.globalAlpha = 1;
+  }
+  function updateScanUI(force) {
+    var now = performance.now();
+    if (!force && now - scan.lastUI < 100) return;
+    scan.lastUI = now;
+    var rc = scan.receiver, s = scan.stats, K = rc.blocks || 0, rank = rc.done ? K : rc.rank, pct = K ? Math.floor(100 * rank / K) : 0, r = scan.last;
+    $('bar').setAttribute('aria-valuenow', pct);
+    $('pct').textContent = pct + '%'; $('pk').textContent = rank + ' of ' + K + ' packets';
+    $('rAnchors').textContent = Math.min(4, s.anchors) + ' of 4';
+    $('rSeen').textContent = s.seen; $('rRead').textContent = s.read; $('rUnclear').textContent = s.unclear; $('rDup').textContent = rc.duplicates || 0;
+    $('rFixLast').textContent = s.fixLast; $('rFixAvg').textContent = s.read ? (s.fixSum / s.read).toFixed(1) : '0.0';
+    $('rContrast').textContent = Math.round(100 * s.contrast / 255) + '%'; $('rMargin').textContent = Math.round(100 * s.margin) + '%'; $('rTilt').textContent = s.tilt + ' of ' + F.STEPS; $('rMode').textContent = s.kind || 'Not known yet'; $('rLevel').textContent = s.level || 'Not known yet'; $('rAvg').textContent = s.avg;
+    $('rSize').textContent = fmtBytes(rc.len || 0);
+    var secs = s.tFirst ? ((s.tDone || now) - s.tFirst) / 1000 : 0;
+    $('rTime').textContent = fmtTime(secs);
+    $('rRate').textContent = secs > 0.05 && K ? Math.round(rc.len * rank / K / secs) + ' bytes/s' : '0 bytes/s';
+    var pill = $('statePill'), text = $('stateText');
+    if (rc.done) { setPill(pill, 'Done', 'good'); text.textContent = 'Message received and checked in ' + fmtTime(secs) + '.'; }
+    else if (scan.note) { setPill(pill, 'Check', 'warn'); text.textContent = scan.note; }
+    else if (!scan.source) { setPill(pill, 'Waiting', ''); text.textContent = 'No source yet.'; }
+    else if (r && r.packets.length) { setPill(pill, 'Reading', 'busy'); text.textContent = 'Pattern locked. Collecting packets.'; }
+    else if (r && r.quad) { setPill(pill, 'Found', 'busy'); text.textContent = 'Pattern found. This frame was unclear.'; }
+    else if (r) { setPill(pill, 'Searching', ''); text.textContent = 'Looking for the pattern. ' + Math.min(4, s.anchors) + ' of 4 anchors in view.'; }
+    else { setPill(pill, 'Starting', ''); text.textContent = 'Waiting for the first frame.'; }
+    drawMap();
+    if (!rc.done && !scan.shown) { var pt = partialPreview(); if (pt != null) $('resultText').textContent = pt; }
+  }
+
+  // ----- sources -----
+  function stopSource() {
+    scan.pump++;
+    try { video.pause(); } catch (e) { /* not playing */ }
+    if (scan.stream) { scan.stream.getTracks().forEach(function (t) { t.stop(); }); scan.stream = null; video.srcObject = null; }
+    scan.source = null; scan.last = null; scan.note = '';
+    scan.scanner.lock = null; scan.scanner.misses = 0; scan.scanner.acc = null; // a new source starts with a full search for the tumble step
+    $('srcLabel').hidden = true; $('simSettings').hidden = true; $('btnPlayClip').hidden = true;
+    $('srcSim').setAttribute('aria-pressed', 'false');
+  }
+  function labelSource(text) { $('srcLabel').textContent = text; $('srcLabel').hidden = false; $('camEmpty').hidden = true; }
+
+  // Simulated camera: tilts, shrinks, softens and adds noise to the live pattern.
+  var sim = { W: 600, H: 800, src: document.createElement('canvas'), sctx: null, frame: null, bg: null, noise: null, last: 0 };
+  function simInit() {
+    var W = sim.W, H = sim.H, i, x, y;
+    sim.bg = new Uint8ClampedArray(W * H * 4);
+    for (y = 0; y < H; y++) for (x = 0; x < W; x++) {
+      var v = 52 + 30 * y / H + 8 * Math.sin(x / 61) + (((x >> 6) + (y >> 6)) & 1 ? 7 : 0); i = (y * W + x) * 4;
+      sim.bg[i] = v * 1.05; sim.bg[i + 1] = v; sim.bg[i + 2] = v * 0.92; sim.bg[i + 3] = 255;
+    }
+    sim.noise = new Int8Array(65536);
+    for (i = 0; i < 65536; i++) sim.noise[i] = Math.max(-127, Math.min(127, (Math.random() + Math.random() + Math.random() + Math.random() - 2) * 55));
+  }
+  function rot3(p, ax, ay, az) {
+    var x = p[0], y = p[1], z = p[2], c = Math.cos(ax), s = Math.sin(ax), t;
+    t = y * c - z * s; z = y * s + z * c; y = t;
+    c = Math.cos(ay); s = Math.sin(ay); t = x * c + z * s; z = -x * s + z * c; x = t;
+    c = Math.cos(az); s = Math.sin(az); t = x * c - y * s; y = x * s + y * c; x = t;
+    return [x, y, z];
+  }
+  function simStep(now) {
+    if (now - sim.last < 30) return;
+    sim.last = now;
+    if (!sim.bg) simInit();
+    var W = sim.W, H = sim.H;
+    if (view.width !== W || view.height !== H) { view.width = W; view.height = H; }
+    if (!sim.frame) sim.frame = vctx.createImageData(W, H);
+    var tilt = +$('simTilt').value * Math.PI / 180, dist = +$('simDist').value / 100, blur = +$('simBlur').value, noise = +$('simNoise').value, cast = +$('simCast').value / 100;
+    var res = Math.round(640 - blur * 4.4);
+    if (sim.src.width !== res || !sim.sctx) { sim.src.width = res; sim.src.height = res; sim.sctx = sim.src.getContext('2d', { willReadFrequently: true }); }
+    drawPattern(sim.sctx, res, make);
+    var sd = sim.sctx.getImageData(0, 0, res, res).data, d = sim.frame.data;
+    var size = 540 / dist, wob = reduceMotion ? 0 : 1;
+    var tx = tilt * 0.35 * Math.sin(now / 1300) * wob, ty = tilt * (0.85 + 0.15 * Math.sin(now / 900) * wob), roll = 0.1 + 0.08 * Math.sin(now / 2100) * wob;
+    var cx = W / 2 + 8 * Math.sin(now / 700) * wob, cy = H / 2 - 20 + 10 * Math.cos(now / 1100) * wob, far = 2.5;
+    var q = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]], corners = [], bx0 = W, bx1 = 0, by0 = H, by1 = 0, i;
+    for (i = 0; i < 4; i++) {
+      var p = rot3([q[i][0], q[i][1], 0], tx, ty, roll), z = far + p[2], px = cx + size * far * p[0] / z, py = cy + size * far * p[1] / z;
+      corners.push([px, py]);
+      bx0 = Math.min(bx0, px); bx1 = Math.max(bx1, px); by0 = Math.min(by0, py); by1 = Math.max(by1, py);
+    }
+    var h = P.homography(corners, [[0, 0], [res, 0], [res, res], [0, res]]);
+    d.set(sim.bg);
+    if (h) {
+      bx0 = Math.max(0, Math.floor(bx0)); bx1 = Math.min(W - 1, Math.ceil(bx1)); by0 = Math.max(0, Math.floor(by0)); by1 = Math.min(H - 1, Math.ceil(by1));
+      var lim = res - 1;
+      for (var y = by0; y <= by1; y++) {
+        var nu = h[1] * y + h[2] + h[0] * bx0, nv = h[4] * y + h[5] + h[3] * bx0, nw = h[7] * y + 1 + h[6] * bx0, o = (y * W + bx0) * 4;
+        for (var x = bx0; x <= bx1; x++, o += 4, nu += h[0], nv += h[3], nw += h[6]) {
+          var u = nu / nw, v = nv / nw;
+          if (u < 0 || v < 0 || u >= lim || v >= lim) continue;
+          var x0 = u | 0, y0 = v | 0, fx = u - x0, fy = v - y0, a = (y0 * res + x0) * 4, b = a + res * 4;
+          var w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy;
+          d[o] = sd[a] * w00 + sd[a + 4] * w10 + sd[b] * w01 + sd[b + 4] * w11;
+          d[o + 1] = sd[a + 1] * w00 + sd[a + 5] * w10 + sd[b + 1] * w01 + sd[b + 5] * w11;
+          d[o + 2] = sd[a + 2] * w00 + sd[a + 6] * w10 + sd[b + 2] * w01 + sd[b + 6] * w11;
+        }
+      }
+    }
+    if (noise > 0 || cast > 0) {
+      // Noise, and a warm colour cast like indoor light: green and blue are turned down.
+      var k = (Math.random() * 65536) | 0, nt = sim.noise, amp = noise / 28, cg = 1 - 0.18 * cast, cb = 1 - 0.45 * cast;
+      for (i = 0; i < W * H * 4; i += 4) { var n = nt[k = (k + 1) & 65535] * amp; d[i] += n; d[i + 1] = d[i + 1] * cg + n; d[i + 2] = d[i + 2] * cb + n; }
+    }
+    vctx.putImageData(sim.frame, 0, 0);
+    var r = processFrame(d, W, H, now);
+    drawOverlay(r, W);
+    updateScanUI(false);
+  }
+  function startSim() {
+    stopSource(); scan.source = 'sim';
+    labelSource('Simulated camera'); $('simSettings').hidden = false; $('srcSim').setAttribute('aria-pressed', 'true');
+    updateScanUI(true);
+  }
+  $('srcSim').addEventListener('click', startSim);
+  [['simTilt', 'simTiltVal', 1], ['simDist', 'simDistVal', 100], ['simBlur', 'simBlurVal', 1], ['simNoise', 'simNoiseVal', 1], ['simCast', 'simCastVal', 1]].forEach(function (s) {
+    $(s[0]).addEventListener('input', function () { $(s[1]).textContent = s[2] === 100 ? (this.value / 100).toFixed(1) : this.value; });
+  });
+
+  // Film clip or live camera: both arrive through the video element.
+  function grabVideo(now) {
+    var vw = video.videoWidth, vh = video.videoHeight;
+    if (!vw || !vh) return;
+    var s = Math.min(1, 1280 / Math.max(vw, vh)), W = Math.round(vw * s), H = Math.round(vh * s);
+    if (view.width !== W || view.height !== H) { view.width = W; view.height = H; }
+    vctx.drawImage(video, 0, 0, W, H);
+    var r = processFrame(vctx.getImageData(0, 0, W, H).data, W, H, now);
+    drawOverlay(r, W);
+    updateScanUI(false);
+  }
+  function pumpVideo() {
+    var token = ++scan.pump;
+    function step() {
+      if (token !== scan.pump) return;
+      if (video.readyState >= 2 && !video.paused && !video.ended) grabVideo(performance.now());
+      if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(step); else requestAnimationFrame(step);
+    }
+    step();
+  }
+  function playVideo() {
+    var p = video.play();
+    if (p && p.then) p.then(function () { $('btnPlayClip').hidden = true; }).catch(function () { $('btnPlayClip').hidden = false; });
+  }
+  var clipUrl = null;
+  function startClip(file) {
+    stopSource(); scan.source = 'clip'; labelSource('Film clip');
+    if (clipUrl) URL.revokeObjectURL(clipUrl);
+    clipUrl = URL.createObjectURL(file);
+    video.srcObject = null; video.loop = false; video.muted = true; video.src = clipUrl;
+    video.onerror = function () { if (scan.source === 'clip') { scan.note = 'This clip could not be played here. Try an MP4 or WebM clip.'; updateScanUI(true); } };
+    video.onended = function () {
+      if (scan.source !== 'clip') return;
+      if (!scan.receiver.done) scan.note = scan.receiver.blocks ? 'The clip ended before the message was complete. Film for longer, or load another clip to carry on.' : 'No pattern was found in this clip. Keep the whole dark stage in view.';
+      updateScanUI(true);
+    };
+    pumpVideo(); playVideo(); updateScanUI(true);
+  }
+  $('fileClip').addEventListener('change', function (e) { var f = e.target.files && e.target.files[0]; if (f) startClip(f); e.target.value = ''; });
+  $('btnPlayClip').addEventListener('click', playVideo);
+  function startPhoto(file) {
+    stopSource(); scan.source = 'photo'; labelSource('Photo');
+    var img = new Image(), url = URL.createObjectURL(file);
+    img.onload = function () {
+      var caps = [1920, 1280], r = null;
+      for (var i = 0; i < caps.length; i++) {
+        var s = Math.min(1, caps[i] / Math.max(img.naturalWidth, img.naturalHeight)), W = Math.round(img.naturalWidth * s), H = Math.round(img.naturalHeight * s);
+        view.width = W; view.height = H; vctx.drawImage(img, 0, 0, W, H);
+        r = processFrame(vctx.getImageData(0, 0, W, H).data, W, H, performance.now());
+        if (r.packets.length || s === 1) break;
+      }
+      drawOverlay(r, view.width);
+      if (!r.packets.length) scan.note = 'No readable pattern in this photo. Keep the whole dark stage in view and hold steady.';
+      else if (!scan.receiver.done) scan.note = 'This photo holds one packet of ' + scan.receiver.blocks + '. An animated pattern needs a film clip.';
+      URL.revokeObjectURL(url); updateScanUI(true);
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); scan.note = 'That file could not be opened as a picture.'; updateScanUI(true); };
+    img.src = url;
+  }
+  $('filePhoto').addEventListener('change', function (e) { var f = e.target.files && e.target.files[0]; if (f) startPhoto(f); e.target.value = ''; });
+  // Live camera is always offered. Inside a frame the browser usually blocks it, and the page says so.
+  var standalone = false;
+  try { standalone = window.top === window.self; } catch (e) { standalone = false; }
+  {
+    var liveBlocked = function () {
+      if (scan.source !== 'live') return;
+      stopSource();
+      scan.note = standalone ? 'The camera could not be opened. Allow camera access, or film a clip instead.' : 'The camera is blocked while this page is shown inside another page. Open it in its own tab, or film a clip instead.';
+      updateScanUI(true);
+    };
+    $('srcLive').hidden = false;
+    $('srcLive').addEventListener('click', function () {
+      stopSource(); scan.source = 'live'; labelSource('Live camera');
+      if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) { liveBlocked(); return; }
+      navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } })
+        .then(function (stream) {
+          if (scan.source !== 'live') { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+          scan.stream = stream; video.removeAttribute('src'); video.srcObject = stream; pumpVideo(); playVideo();
+        })
+        .catch(liveBlocked);
+      updateScanUI(true);
+    });
+  }
+  $('btnReset').addEventListener('click', function () {
+    scan.receiver.reset(); scan.session = ''; scan.note = ''; scan.mapKey = ''; resetStats(); clearResult();
+    scan.scanner.lock = null; scan.scanner.misses = 0;
+    if (scan.source === 'clip') { try { video.currentTime = 0; } catch (e) { /* ignore */ } playVideo(); }
+    updateScanUI(true);
+  });
+  function say(el, ok, good, bad) { note(el, ok ? good : bad); if (ok) setTimeout(function () { note(el, ''); }, 2500); }
+  function copyText(text, el) {
+    try { navigator.clipboard.writeText(text).then(function () { say(el, true, 'Copied.'); }, function () { say(el, false, '', 'Copy was blocked. Select the text and copy it by hand.'); }); }
+    catch (e) { say(el, false, '', 'Copy was blocked. Select the text and copy it by hand.'); }
+  }
+  $('btnCopy').addEventListener('click', function () { copyText(scan.resultText, $('copyNote')); });
+  $('btnSaveImg').addEventListener('click', function () {
+    if (!downloads || !scan.resultBlob) return;
+    downloads.save({ filename: scan.resultName, data: scan.resultBlob }).then(function () { say($('copyNote'), true, 'Saved.'); })
+      .catch(function (err) {
+        if (err && err.code === 'declined') return;
+        say($('copyNote'), false, '', err && err.code === 'rejected_extension' ? 'This file type cannot be saved from here.' : 'The file could not be saved here.');
+      });
+  });
+
+  // ================= HOW =================
+  function coreSource() { return $('core-src').textContent.trim(); }
+  $('codeBox').addEventListener('toggle', function () { if (this.open && !$('codePre').textContent) $('codePre').textContent = coreSource(); });
+  $('btnCopyCode').addEventListener('click', function () { copyText(coreSource(), $('codeNote')); });
+  $('btnSaveCode').addEventListener('click', function () {
+    if (!downloads) return;
+    downloads.save({ filename: 'pollen-core.txt', data: coreSource() }).then(function () { say($('codeNote'), true, 'Saved.'); })
+      .catch(function (err) { if (!err || err.code !== 'declined') say($('codeNote'), false, '', 'The file could not be saved here.'); });
+  });
+
+  // ================= ROUTING AND LOOP =================
+  function route() {
+    var h = (location.hash || '#make').slice(1);
+    if (['make', 'scan', 'how'].indexOf(h) < 0) h = 'make';
+    current = h;
+    ['make', 'scan', 'how'].forEach(function (n) { $('view-' + n).hidden = n !== h; });
+    Array.prototype.forEach.call(document.querySelectorAll('.tabs a'), function (a) {
+      if (a.getAttribute('data-tab') === h) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
+    if (h === 'scan') { if (!scan.source && !scan.auto) { scan.auto = true; startSim(); } scan.mapKey = ''; updateScanUI(true); }
+    else if (scan.source === 'clip' || scan.source === 'live') stopSource();
+    if (h === 'make') sizePattern();
+  }
+  window.addEventListener('hashchange', route);
+  function loop(now) {
+    requestAnimationFrame(loop);
+    var showMake = current === 'make' || make.large, simOn = current === 'scan' && scan.source === 'sim';
+    if (!make.sender || (!showMake && !simOn)) return;
+    advance(now);
+    if (showMake) drawPattern(pctx, pcanvas.width, make);
+    if (simOn) simStep(now);
+  }
+  // Saving a file: make a link to the data and click it.
+  downloads = {
+    save: function (o) {
+      var blob = o.data instanceof Blob ? o.data : new Blob([o.data]), a = document.createElement('a'), url = URL.createObjectURL(blob);
+      a.href = url; a.download = o.filename; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+      return Promise.resolve({ status: 'saved' });
+    }
+  };
+  $('btnSaveCode').hidden = false;
+  // Prepare the scanner's tables in small pieces so the page stays smooth.
+  (function warm() { if (!P.warmTables(12)) setTimeout(warm, 25); })();
+  rebuild();
+  route();
+  sizePattern();
+  requestAnimationFrame(loop);
+})();
+
+</script>
+</body>
+</html>
