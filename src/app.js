@@ -102,8 +102,9 @@
   //   ink:      dust runs along curling currents and leaves fading trails, over soft clouds of colour.
   //             The currents circle the cloud, as if it were stirring them.
   //   sketch:   dust gathers to draw a word or the picture, holds it, then bursts apart and flows away as ink
-  //   stardust: one turning galaxy. Fine specks fill the cloud, spiral arms of dust reach out from it to the edges
-  //             of the stage, and everything turns together with the data. Soft Milky Way colours sit behind it.
+  //   stardust: one turning galaxy made of one kind of fine round speck. Spiral arms wind out from a soft bulge in
+  //             the middle, right through the data, to the edges of the stage, and everything turns together with
+  //             the data. Soft Milky Way colours sit behind it.
   var ND = 20000, TINTS = 6, EDGE = F.STAGE; // dust fills the whole stage, out to its edge
   // The stage is a square by default. Shown full screen it is as wide and as tall as the screen, and the art fills all of it.
   // EX and EY: how far the stage reaches from the middle, in pattern units. OX, OY: where the square starts on the canvas.
@@ -249,9 +250,9 @@
     // Soft colour behind everything: a warm glow in the middle, and patches of blue along each arm with a little
     // pink and teal, as in photographs of the Milky Way. The patches sit on the disc, so they turn with it.
     var GLOW = [[0, 0, 0, 0.14, 1.1]], arm, ring, spread = 0.55 * Math.sqrt(G.RD / 2);
-    for (arm = 0; arm < 3; arm++) for (ring = 0; ring < 3; ring++) {
-      var gr = G.RD * [0.45, 0.68, 0.92][ring], ga = arm * 2.0944 + 2.3 * Math.log(gr / 0.3);
-      GLOW.push([gr * Math.cos(ga), gr * Math.sin(ga), ring === 1 && arm !== 1 ? 2 : ring === 2 && arm === 1 ? 3 : 1, 0.13, spread]);
+    for (arm = 0; arm < 3; arm++) for (ring = 0; ring < 4; ring++) {
+      var gr = G.RD * [0.24, 0.45, 0.68, 0.92][ring], ga = arm * 2.0944 + 2.3 * Math.log((gr + 0.25) / 0.3);
+      GLOW.push([gr * Math.cos(ga), gr * Math.sin(ga), ring === 2 && arm !== 1 ? 2 : ring === 3 && arm === 1 ? 3 : 1, ring ? 0.15 : 0.1, spread]);
     }
     for (b = 0; b < GLOW.length; b++) {
       var gl = GLOW[b], by = -gl[1] * G.sn, bz = gl[1] * G.ct, bx1 = gl[0] * ca + bz * sa, bz1 = bz * ca - gl[0] * sa, by2 = by * cb - bz1 * sb;
@@ -262,25 +263,31 @@
       hz2.addColorStop(0, starTint(st, gl[2], gl[3] * glow, wsh)); hz2.addColorStop(1, starTint(st, gl[2], 0, wsh));
       ctx.fillStyle = hz2; ctx.fillRect(hx2 - rad2, hy2 - rad2, 2 * rad2, 2 * rad2);
     }
-    // The specks: four tints, each at three strengths so they can twinkle. One path for each, filled once.
-    var paths = [], twk = reduceMotion ? 0 : now * 0.0012, colData = !!(st === make ? make.active : st.colours);
-    for (b = 0; b < 15; b++) paths.push(new Path2D());
+    // The specks. All of them are the same kind of small round dot, whether they are in the bulge, on an arm or loose,
+    // so the dust reads as one thing from the middle to the edge. Each has its own size, and its brightness rises and
+    // falls slowly. They are sorted into five tints at five strengths: one path for each, filled once.
+    var paths = [], twk = reduceMotion ? 0 : now * 0.0011, colData = !!(st === make ? make.active : st.colours), LV5 = [0.18, 0.32, 0.5, 0.7, 0.92];
+    for (b = 0; b < 25; b++) paths.push(new Path2D());
     for (i = 0; i < NA; i++) {
       if (i % 100 >= dustN) continue;
-      var a0 = dust.rnd[i * 3], a1 = dust.rnd[i * 3 + 1];
+      var a0 = dust.rnd[i * 3], a1 = dust.rnd[i * 3 + 1], deep = 1;
       if (G.field[i]) { // a loose star: it stays where it is
         u = (a0 * 2 - 1) * EX; v = (a1 * 2 - 1) * EY;
-      } else { // a speck on the disc: it turns with the cloud
+        if (u * u + v * v < 1.1) continue;
+      } else { // a speck of the galaxy: it turns with the cloud
         var x1 = G.x[i] * ca + G.z[i] * sa, z1 = G.z[i] * ca - G.x[i] * sa, y2 = G.y[i] * cb - z1 * sb;
         u = x1 * cg - y2 * sg; v = -(x1 * sg + y2 * cg);
         if (Math.abs(u) > EX || Math.abs(v) > EY) continue;
+        deep = 0.88 + 0.16 * (G.y[i] * sb + z1 * cb) / G.RD; // a little larger when nearer
       }
-      var d2 = u * u + v * v;
-      if (d2 < 1.2 || nearAnchor(u, v)) continue; // inside the cloud, its own specks are drawn instead
-      var tw = Math.sin(twk * (0.4 + a1) + a0 * 40), lvl = tw > 0.75 ? 2 : tw > -0.2 ? 1 : 0, rr = lvl === 2 ? rs * 1.7 : rs * 1.25;
-      paths[(colData && d2 < 1.6 ? 4 : G.cls[i]) * 3 + lvl].rect(c + U * u - rr, c + U * v - rr, rr * 2, rr * 2);
+      if (nearAnchor(u, v)) continue;
+      // Among the data dots the dust is a little finer and fainter. The change is gradual, so no edge shows.
+      var d2 = u * u + v * v, out2 = d2 < 1 ? 0 : d2 > 1.7 ? 1 : (d2 - 1) / 0.7;
+      var bri = (0.35 + 0.65 * (0.5 + 0.5 * Math.sin(twk * (0.4 + a1) + a0 * 40))) * (0.72 + 0.28 * out2);
+      var rr = rs * G.size[i] * deep * (0.85 + 0.15 * out2), px = c + U * u, py = c + U * v, pth = paths[(colData && d2 < 1.6 ? 4 : G.cls[i]) * 5 + Math.min(4, (bri * 5) | 0)];
+      pth.moveTo(px + rr, py); pth.arc(px, py, rr, 0, TAU);
     }
-    for (b = 0; b < 15; b++) { ctx.fillStyle = starTint(st, (b / 3) | 0, [0.28, 0.55, 0.95][b % 3] * glow, 0); ctx.fill(paths[b]); }
+    for (b = 0; b < 25; b++) { ctx.fillStyle = starTint(st, (b / 5) | 0, LV5[b % 5] * glow, 0); ctx.fill(paths[b]); }
   }
   // Stardust colours: warm white, blue white, pink and teal, as in photographs of the Milky Way.
   // The fifth is a plain white for specks that sit among the data dots while colour carries data.
@@ -293,20 +300,31 @@
     return 'rgba(' + k[0] + ',' + k[1] + ',' + k[2] + ',' + alpha.toFixed(3) + ')';
   }
   // Where every stardust speck sits, in the cloud's own space, so the tumble that turns the data turns the dust too.
-  // Three in four lie on a thin disc with three spiral arms, tipped a little out of the cloud's level so it is never
-  // seen edge on. The arms are a fixed pattern that turns as a whole, so they never wind up. One in four is a loose star.
+  //   - Most lie on a thin disc with three spiral arms that wind out from the very middle. The disc is tipped a little
+  //     out of the cloud's level so it is never seen edge on. The arms are a fixed pattern that turns as a whole,
+  //     so they never wind up.
+  //   - Some form a soft round bulge in the middle, thickest at the centre.
+  //   - About one in seven is a loose star that stays put.
   function starField() {
     var RD = 1.05 * Math.sqrt(EX * EX + EY * EY), i;
     if (STAR && Math.abs(STAR.RD - RD) < 0.03) return STAR;
-    if (!STAR) STAR = { RD: 0, ct: Math.cos(0.6), sn: Math.sin(0.6), x: new Float32Array(ND), y: new Float32Array(ND), z: new Float32Array(ND), cls: new Uint8Array(ND), field: new Uint8Array(ND) };
+    if (!STAR) STAR = { RD: 0, ct: Math.cos(0.6), sn: Math.sin(0.6), x: new Float32Array(ND), y: new Float32Array(ND), z: new Float32Array(ND), size: new Float32Array(ND), cls: new Uint8Array(ND), field: new Uint8Array(ND) };
     for (i = 0; i < ND; i++) {
-      var a0 = dust.rnd[i * 3], a1 = dust.rnd[i * 3 + 1], a2 = dust.rnd[i * 3 + 2], pick = (a2 * 7.3) % 1;
-      if (i % 4 === 3) { STAR.field[i] = 1; STAR.cls[i] = pick < 0.5 ? 1 : pick < 0.82 ? 0 : pick < 0.92 ? 2 : 3; continue; }
-      var arm = i % 3, r = 0.3 + RD * Math.pow(a0, 0.8), loose = i % 16 < 4;
-      var ang = arm * 2.0944 + 2.3 * Math.log(r / 0.3) + (a1 - 0.5) * (loose ? 2.0944 : 0.5), gx = r * Math.cos(ang), gz = r * Math.sin(ang), gy = (a2 - 0.5) * 0.1;
+      var a0 = dust.rnd[i * 3], a1 = dust.rnd[i * 3 + 1], a2 = dust.rnd[i * 3 + 2], pick = (a2 * 7.3) % 1, kind = i % 20, gx, gy, gz;
+      STAR.size[i] = 0.8 + 0.9 * ((a2 * 31.7) % 1);
+      if (kind >= 17) { STAR.field[i] = 1; STAR.cls[i] = pick < 0.5 ? 1 : pick < 0.82 ? 0 : pick < 0.92 ? 2 : 3; continue; }
+      if (kind < 3) { // the bulge
+        var br = 1.15 * Math.pow(a0, 0.6), h = a1 * 2 - 1, w = Math.sqrt(1 - h * h), ph = ((a2 * 97.13) % 1) * TAU;
+        gx = br * w * Math.cos(ph); gz = br * w * Math.sin(ph); gy = br * h * 0.6;
+        STAR.cls[i] = pick > 0.9 ? 1 : 0;
+      } else { // an arm
+        var arm = i % 3, r = 0.12 + RD * Math.pow(a0, 0.85), loose = kind % 4 === 3;
+        var ang = arm * 2.0944 + 2.3 * Math.log((r + 0.25) / 0.3) + (a1 - 0.5) * (loose ? 2.0944 : 0.55);
+        gx = r * Math.cos(ang); gz = r * Math.sin(ang); gy = (a2 - 0.5) * 0.12;
+        // Warm near the middle, blue further out, with pink patches along the arms and a few teal ones.
+        STAR.cls[i] = !loose && pick < 0.14 && r > 0.9 ? 2 : pick > 0.94 ? 3 : r < 1.0 + 0.8 * a1 ? 0 : 1;
+      }
       STAR.x[i] = gx; STAR.y[i] = gy * STAR.ct - gz * STAR.sn; STAR.z[i] = gy * STAR.sn + gz * STAR.ct;
-      // Warm near the middle, blue further out, with pink patches along the arms and a few teal ones.
-      STAR.cls[i] = !loose && pick < 0.14 ? 2 : pick > 0.94 ? 3 : r < 1.75 ? 0 : 1;
     }
     STAR.RD = RD;
     return STAR;
@@ -469,20 +487,6 @@
     var style = st.dustStyle || 'stardust';
     // With brightness alone carrying the data, bright dust is what confuses the reading most, so it is turned down a little.
     drawDust(ctx, S, U, c, st, style, cols || posOn ? glow : glow * 0.6, dustN);
-    // Stardust: the cloud's own specks, far ones first, in a warm white like the middle of a galaxy.
-    for (var pass = 0; pass < 2 && style === 'stardust'; pass++) {
-      ctx.fillStyle = starTint(st, 0, (pass ? 0.7 : 0.33) * glow, 1);
-      ctx.beginPath();
-      for (i = 0; i < NS; i++) {
-        z = Z[i]; if ((z >= 0) !== !!pass) continue;
-        var data = cur[i] !== 0 && cur[i] !== 3;
-        if (!data && i % 100 >= dustN) continue;
-        u = DX[i]; v = DY[i]; r = r0 * (data ? 0.3 : 0.24) * P.sizeAt(z) * (data ? 1 : PU[i]);
-        if (data) continue; // data specks are drawn below at a fixed strength
-        ctx.moveTo(u + r, v); ctx.arc(u, v, r, 0, TAU);
-      }
-      ctx.fill();
-    }
     // Unlit data dots: a small speck, always the same strength.
     ctx.fillStyle = 'rgba(255,255,255,0.32)';
     ctx.beginPath();
