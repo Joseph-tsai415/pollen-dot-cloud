@@ -77,9 +77,11 @@ input[type="color"]{width:56px;height:46px;padding:2px;border:1px solid var(--li
 </header>
 
 <div class="wrap">
+<video id="clipVideo" muted playsinline preload="auto"></video>
 <nav class="tabs" aria-label="Views">
   <a href="#make" data-tab="make" aria-current="page">Make</a>
   <a href="#scan" data-tab="scan">Scan</a>
+  <a href="#user" data-tab="user">User</a>
   <a href="#how" data-tab="how">How it works</a>
 </nav>
 
@@ -322,7 +324,6 @@ details.settings .field{margin-top:12px}
         <canvas id="view" width="600" height="800" role="img" aria-label="Camera picture with the pattern outlined"></canvas>
         <div class="camera-empty" id="camEmpty">Pick a source below to start.</div>
         <span class="src-label" id="srcLabel" hidden>Simulated camera</span>
-        <video id="clipVideo" muted playsinline preload="auto"></video>
       </div>
       <div class="sources">
         <button class="btn" type="button" id="srcSim" aria-pressed="false">Test on this device</button>
@@ -407,6 +408,55 @@ details.settings .field{margin-top:12px}
 .doc details summary{font-weight:700;cursor:pointer}
 .doc details pre{border:0;padding:12px 0 0;max-height:420px;overflow:auto}
 </style>
+<!-- ============ USER ============ -->
+<style>
+.ustage{position:relative;background:var(--stage);color:#FFFFFF;border-radius:18px;overflow:hidden;height:clamp(420px,calc(100vh - var(--make-top,129px) - 28px),920px);height:clamp(420px,calc(100dvh - var(--make-top,129px) - 28px),920px)}
+.ustage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.ugrid{position:absolute;inset:0;transition:opacity .9s;pointer-events:none}
+.ugrid.gone{opacity:0}
+.usq{position:absolute;border-radius:24%;background:#FFD23F;opacity:.13;transform:translate(-50%,-50%) scale(.78);transition:opacity .6s,transform .6s}
+.usq.on{opacity:1;transform:translate(-50%,-50%) scale(1)}
+.ustatus{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);margin:0;width:max-content;max-width:calc(100% - 32px);padding:8px 16px;border-radius:18px;background:rgba(10,16,32,.72);font-size:16px;font-weight:600;text-align:center;transition:opacity .5s}
+.ustatus:empty{opacity:0}
+.ustart{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;background:rgba(10,16,32,.86)}
+.ustart p{margin:0;max-width:34ch;font-size:18px}
+.ustart .btn{border-color:#FFD23F;background:#FFD23F;color:#10192E}
+.ustart .btn.ghost{background:transparent;color:#FFFFFF;border-color:rgba(255,255,255,.4)}
+.uresult{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:28px 22px 64px;text-align:center;opacity:0;transition:opacity 1.2s;overflow:auto}
+.uresult.show{opacity:1}
+.uresult #uText{margin:0;max-width:100%;font-size:clamp(20px,5.4vw,34px);font-weight:600;line-height:1.35;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.uresult #uText.long{font-size:18px;font-weight:500;text-align:left}
+.uresult img{max-width:100%;max-height:62%;border-radius:12px;object-fit:contain}
+.uresult .umeta{margin:0;color:rgba(255,255,255,.7);font-size:15px}
+.uactions{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
+.uactions .btn{border-color:#FFD23F;background:#FFD23F;color:#10192E}
+.uactions .btn.ghost{background:transparent;color:#FFFFFF;border-color:rgba(255,255,255,.4)}
+</style>
+<section id="view-user" class="view" hidden>
+  <div class="ustage" id="ustage">
+    <canvas id="userView" width="360" height="640" role="img" aria-label="Camera picture. It fades to an aiming cross once the pattern is found."></canvas>
+    <div class="ugrid" id="ugrid" role="progressbar" aria-label="Message received" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+    <div class="uresult" id="uresult" hidden>
+      <p id="uText"></p>
+      <img id="uImg" alt="The picture that was received" hidden>
+      <p class="umeta" id="uMeta" hidden></p>
+      <div class="uactions">
+        <a class="btn small" id="uOpen" target="_blank" rel="noopener noreferrer" hidden>Open link</a>
+        <button class="btn small" id="uCopy" type="button" hidden>Copy text</button>
+        <button class="btn small" id="uSave" type="button" hidden>Save</button>
+        <button class="btn ghost small" id="uAgain" type="button">Scan another</button>
+      </div>
+      <p class="umeta" id="uNote" role="status" aria-live="polite"></p>
+    </div>
+    <p class="ustatus" id="ustatus" role="status" aria-live="polite"></p>
+    <div class="ustart" id="ustart">
+      <p id="ustartText">Point your camera at a Pollen pattern to receive its message.</p>
+      <button class="btn" id="uCam" type="button">Open the camera</button>
+      <button class="btn ghost" id="uDemo" type="button">Try it with the pattern from the Make tab</button>
+    </div>
+  </div>
+</section>
+
 <section id="view-how" class="view" hidden>
   <div class="doc">
     <h2 style="margin-top:0">What this is</h2>
@@ -427,6 +477,7 @@ details.settings .field{margin-top:12px}
       <li><strong>Turbulence.</strong> A slow swirl that stirs the dust. The data dots barely move.</li>
       <li><strong>4 ring anchors</strong> in the corners. The scanner uses them to find the pattern and to undo camera tilt. When colour is on, the middle of each ring shows one of the 4 data colours.</li>
       <li><strong>Blinking dots.</strong> Each pattern fades in, is held, and fades right out before the next one. The dots do not all start together, so they look like stars coming and going. In the middle of every blink all the dots are at full strength for a moment, and that is when the scanner reads the pattern. Then every dot is gone before the next pattern starts. The cloud keeps turning all the while. It slows as the dots reach full strength, so that it is on the pattern's own step when the scanner reads, and makes up the distance while they fade. One pattern per blink is far slower than the normal 3 to 15 a second, so this suits short messages. The stand-in dots can blink with the data dots, or each on its own: at its own pace and its own moment, so the stage keeps twinkling while the data dots are gone. You set how long a stand-in's own blink lasts and what share of that time it shows. Between blinks the data dots can be gone, or become decoration too. Then the data is shown early in the blink and briefly, and for the rest of it each data dot may twinkle once more in a colour of its own, like a stand-in dot. Those twinkles mean nothing, and the scanner ignores them because they never pass its checks.</li>
+      <li><strong>The User tab.</strong> This is the view for the person receiving. The camera opens. When it finds the four anchors, the camera picture fades away and leaves an aiming cross and four marks that follow the anchors. Squares spread across the screen fill in as the message arrives. Then the text or picture fades in. It uses the same scanner as the Scan tab, without the readings.</li>
       <li><strong>Anchor styles.</strong> The anchors can be dressed as a star, a flower or a ring with two moons, and their rings can take a colour from the dots. Every style keeps the three things the scanner looks for: a bright closed ring, a dark gap inside it, and a filled dot in the middle. Whatever is added is the same on opposite sides, so the middle of the shape stays exactly on the anchor's spot.</li>
       <li><strong>Softness and size.</strong> Decoration only.</li>
     </ul>
@@ -2729,7 +2780,7 @@ details.settings .field{margin-top:12px}
     }
     vctx.putImageData(sim.frame, 0, 0);
     var r = processFrame(d, W, H, now);
-    drawOverlay(r, W);
+    if (current !== 'user') drawOverlay(r, W);
     updateScanUI(false);
   }
   function startSim() {
@@ -2750,7 +2801,7 @@ details.settings .field{margin-top:12px}
     if (view.width !== W || view.height !== H) { view.width = W; view.height = H; }
     vctx.drawImage(video, 0, 0, W, H);
     var r = processFrame(vctx.getImageData(0, 0, W, H).data, W, H, now);
-    drawOverlay(r, W);
+    if (current !== 'user') drawOverlay(r, W); // the User tab shows the plain picture and draws its own marks
     updateScanUI(false);
   }
   function pumpVideo() {
@@ -2809,11 +2860,11 @@ details.settings .field{margin-top:12px}
     var liveBlocked = function () {
       if (scan.source !== 'live') return;
       stopSource();
+      if (current === 'user') userBlocked();
       scan.note = standalone ? 'The camera could not be opened. Allow camera access, or film a clip instead.' : 'The camera is blocked while this page is shown inside another page. Open it in its own tab, or film a clip instead.';
       updateScanUI(true);
     };
-    $('srcLive').hidden = false;
-    $('srcLive').addEventListener('click', function () {
+    var startLive = function () {
       stopSource(); scan.source = 'live'; labelSource('Live camera');
       if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) { liveBlocked(); return; }
       navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } })
@@ -2823,7 +2874,9 @@ details.settings .field{margin-top:12px}
         })
         .catch(liveBlocked);
       updateScanUI(true);
-    });
+    };
+    $('srcLive').hidden = false;
+    $('srcLive').addEventListener('click', startLive);
   }
   $('btnReset').addEventListener('click', function () {
     scan.receiver.reset(); scan.session = ''; scan.note = ''; scan.mapKey = ''; resetStats(); clearResult();
@@ -2837,15 +2890,151 @@ details.settings .field{margin-top:12px}
     catch (e) { say(el, false, '', 'Copy was blocked. Select the text and copy it by hand.'); }
   }
   $('btnCopy').addEventListener('click', function () { copyText(scan.resultText, $('copyNote')); });
-  $('btnSaveImg').addEventListener('click', function () {
+  function saveResult(el) {
     if (!downloads || !scan.resultBlob) return;
-    downloads.save({ filename: scan.resultName, data: scan.resultBlob }).then(function () { say($('copyNote'), true, 'Saved.'); })
+    downloads.save({ filename: scan.resultName, data: scan.resultBlob }).then(function () { say(el, true, 'Saved.'); })
       .catch(function (err) {
         if (err && err.code === 'declined') return;
-        say($('copyNote'), false, '', err && err.code === 'rejected_extension' ? 'This file type cannot be saved from here.' : 'The file could not be saved here.');
+        say(el, false, '', err && err.code === 'rejected_extension' ? 'This file type cannot be saved from here.' : 'The file could not be saved here.');
       });
-  });
+  }
+  $('btnSaveImg').addEventListener('click', function () { saveResult($('copyNote')); });
 
+  // ================= USER =================
+  // The view for the person receiving. It runs the same scanner as the Scan tab and shows none of the readings:
+  //   1. the camera picture, until the four anchors are found
+  //   2. then the picture fades away and leaves an aiming cross, with four marks that follow the anchors
+  //   3. squares spread over the screen fill in as the message arrives
+  //   4. the text or picture fades in
+  var user = { view: $('userView'), ctx: $('userView').getContext('2d'), cam: 1, aim: 0, lastQuad: -1e9, last: 0, key: '', count: 0, order: [], lit: 0, done: false, pts: null, tAim: 0, tGrid: 0, tLit: 0, demo: false };
+  function userShowStart(text, canCam) { $('ustartText').textContent = text; $('uCam').hidden = !canCam; $('ustart').hidden = false; $('ustatus').textContent = ''; }
+  function userBlocked() {
+    userShowStart(standalone ? 'The camera could not be opened. Allow camera access for this page and try again.' : 'The camera is blocked while this page is shown inside another page. Open it in its own tab to use your camera.', standalone);
+  }
+  // Clears the last message and gets ready for a new one.
+  function userReset() {
+    scan.receiver.reset(); scan.session = ''; scan.note = ''; scan.mapKey = ''; resetStats(); clearResult();
+    scan.scanner.lock = null; scan.scanner.misses = 0; scan.scanner.acc = null;
+    user.cam = 1; user.aim = 0; user.lastQuad = -1e9; user.key = ''; user.count = 0; user.lit = 0; user.done = false; user.pts = null; user.tAim = 0; user.tGrid = 0; user.tLit = 0;
+    $('ugrid').textContent = ''; $('ugrid').classList.remove('gone'); $('ugrid').setAttribute('aria-valuenow', 0);
+    $('uresult').classList.remove('show'); $('uresult').hidden = true; note($('uNote'), '');
+  }
+  function userBegin(kind) {
+    userReset(); $('ustart').hidden = true;
+    if (kind === 'sim') startSim(); else startLive();
+  }
+  // Opening the tab opens the camera, where the browser lets a page do that.
+  function userEnter() {
+    if (scan.source === 'live' && !user.done) { $('ustart').hidden = true; return; }
+    stopSource(); userReset();
+    if (standalone && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) userBegin('live'); else userBlocked();
+  }
+  $('uCam').addEventListener('click', function () { userBegin('live'); });
+  $('uDemo').addEventListener('click', function () { userBegin('sim'); });
+  $('uAgain').addEventListener('click', function () { var was = user.demo; userReset(); if (was) userBegin('sim'); else userEnter(); });
+  $('uCopy').addEventListener('click', function () { copyText(scan.resultText, $('uNote')); });
+  $('uSave').addEventListener('click', function () { saveResult($('uNote')); });
+  // The progress squares. They are spread evenly over the whole screen, not packed in a row: the screen is cut into
+  // a grid with more cells than squares, and the squares take cells at even steps through it. Three squares on a
+  // 3 by 3 grid sit in cells 1, 5 and 9. A long message gets at most 64 squares, each standing for a run of blocks.
+  function userSquares(rc) {
+    var grid = $('ugrid'), N = Math.min(rc.blocks, 64), n = N === 1 ? 1 : Math.ceil(Math.sqrt(N)) + 1, i;
+    var box = $('ustage'), cell = Math.min(box.clientWidth, box.clientHeight) * 0.84 / n, size = Math.max(8, Math.min(42, cell * 0.4));
+    grid.textContent = ''; user.count = N; user.lit = 0; user.order = [];
+    for (i = 0; i < N; i++) {
+      var at = N === 1 ? 0 : Math.round(i * (n * n - 1) / (N - 1)), col = at % n, row = Math.floor(at / n), sq = document.createElement('span');
+      sq.className = 'usq'; sq.style.width = sq.style.height = size + 'px';
+      sq.style.left = (8 + 84 * (col + 0.5) / n) + '%'; sq.style.top = (8 + 84 * (row + 0.5) / n) + '%';
+      grid.appendChild(sq); user.order.push(i);
+    }
+    // They light in a mixed-up order, the same each time for the same message.
+    var seed = (rc.id || 1) * 2654435761 >>> 0;
+    for (i = N - 1; i > 0; i--) { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; var j = seed % (i + 1), t = user.order[i]; user.order[i] = user.order[j]; user.order[j] = t; }
+  }
+  function userDone() {
+    user.done = true; user.demo = scan.source === 'sim';
+    var text = $('uText'), img = $('uImg'), meta = $('uMeta'), isText = !scan.resultBlob;
+    text.hidden = false; img.hidden = true; meta.hidden = true; $('uOpen').hidden = true; $('uCopy').hidden = !isText; $('uSave').hidden = !(scan.resultBlob && downloads);
+    if (isText) {
+      var t = scan.resultText || $('resultText').textContent;
+      text.textContent = t; text.className = t.length > 220 ? 'long' : '';
+      if (/^https?:\/\/[^\s]+$/.test(t.trim())) { $('uOpen').href = t.trim(); $('uOpen').hidden = false; } // a web address can be opened
+    } else if (scan.resultUrl) {
+      img.onload = function () { meta.textContent = $('resultMeta').textContent; meta.hidden = false; };
+      img.onerror = function () { img.hidden = true; text.hidden = false; text.textContent = 'File received and checked. This browser cannot show this picture type.'; };
+      img.src = scan.resultUrl; img.hidden = false; text.hidden = true;
+    } else { text.textContent = 'File received and checked: ' + scan.resultName; text.className = ''; }
+    $('uSave').textContent = scan.resultUrl ? 'Save picture' : 'Save file';
+    $('ugrid').classList.add('gone'); $('uresult').hidden = false;
+    requestAnimationFrame(function () { requestAnimationFrame(function () { $('uresult').classList.add('show'); }); });
+    if (scan.source === 'live') stopSource(); // the camera is no longer needed
+  }
+  // Draws the User view. Called for every animation frame while the tab is open, so the fades are smooth.
+  function userRender(now) {
+    var cv = user.view, ctx = user.ctx, cw = cv.clientWidth, ch = cv.clientHeight, dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (!cw || !ch) return;
+    var W = Math.round(cw * dpr), H = Math.round(ch * dpr), dt = Math.min(100, now - (user.last || now)), i;
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    user.last = now;
+    var rc = scan.receiver, r = scan.source ? scan.last : null, live = !!scan.source && view.width > 0;
+    if (r && r.quad) user.lastQuad = now;
+    var got = rc.done && scan.shown, found = got || now - user.lastQuad < 900, K = rc.blocks || 0, rank = rc.done ? K : rc.rank || 0;
+    // The scanner can finish in a fraction of a second, which is too quick to follow. So the view takes its own
+    // time: each stage is shown for a moment before the next one starts, however fast the message arrived.
+    if (!found) user.tAim = 0; else if (!user.tAim) user.tAim = now;
+    var locked = found && now - user.tAim > 450; // the picture stays a moment after the pattern is found, then fades
+    var camTo = user.done || locked ? 0 : 1, aimTo = locked && !user.done ? 1 : 0, ease = 1 - Math.exp(-dt / 260);
+    if (reduceMotion) ease = 1;
+    user.cam += (camTo - user.cam) * ease; user.aim += (aimTo - user.aim) * ease;
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.fillStyle = '#0A1020'; ctx.fillRect(0, 0, W, H);
+    // The camera picture fills the stage, cropped at the sides or at the top and bottom as needed.
+    var sc = live ? Math.max(W / view.width, H / view.height) : 1, ox = live ? (W - view.width * sc) / 2 : 0, oy = live ? (H - view.height * sc) / 2 : 0;
+    if (live && user.cam > 0.01 && !user.done) { ctx.globalAlpha = user.cam; ctx.drawImage(view, ox, oy, view.width * sc, view.height * sc); ctx.globalAlpha = 1; }
+    if (user.aim > 0.01) {
+      var a = user.aim, cx = W / 2, cy = H / 2, u = Math.min(W, H), q;
+      // Four marks follow the anchors, gliding rather than jumping.
+      if (r && r.quad) {
+        if (!user.pts) user.pts = r.quad.map(function (p) { return { x: ox + p.x * sc, y: oy + p.y * sc }; });
+        for (i = 0; i < 4; i++) { user.pts[i].x += (ox + r.quad[i].x * sc - user.pts[i].x) * Math.min(1, ease * 2.2); user.pts[i].y += (oy + r.quad[i].y * sc - user.pts[i].y) * Math.min(1, ease * 2.2); }
+      }
+      if (user.pts) {
+        var mx = 0, my = 0;
+        for (i = 0; i < 4; i++) { mx += user.pts[i].x / 4; my += user.pts[i].y / 4; }
+        ctx.strokeStyle = 'rgba(255,210,63,' + (0.9 * a).toFixed(3) + ')'; ctx.lineWidth = Math.max(2, u / 260); ctx.lineCap = 'round';
+        for (i = 0; i < 4; i++) { // a corner bracket at each anchor, opening toward the middle of the pattern
+          var p = user.pts[i], dx = mx - p.x > 0 ? 1 : -1, dy = my - p.y > 0 ? 1 : -1, arm = u * 0.05;
+          ctx.beginPath(); ctx.moveTo(p.x + dx * arm, p.y); ctx.lineTo(p.x, p.y); ctx.lineTo(p.x, p.y + dy * arm); ctx.stroke();
+        }
+        // a small ring on the middle of the pattern: bring it onto the cross
+        ctx.strokeStyle = 'rgba(255,210,63,' + (0.55 * a).toFixed(3) + ')'; ctx.beginPath(); ctx.arc(mx, my, u * 0.018, 0, TAU); ctx.stroke();
+      }
+      // The aiming cross in the middle of the screen: four short lines with a gap between them.
+      ctx.strokeStyle = 'rgba(255,255,255,' + (0.85 * a).toFixed(3) + ')'; ctx.lineWidth = Math.max(1.5, u / 360);
+      var g0 = u * 0.035, g1 = u * 0.1;
+      for (q = 0; q < 4; q++) { var ax = q === 0 ? 1 : q === 2 ? -1 : 0, ay = q === 1 ? 1 : q === 3 ? -1 : 0; ctx.beginPath(); ctx.moveTo(cx + ax * g0, cy + ay * g0); ctx.lineTo(cx + ax * g1, cy + ay * g1); ctx.stroke(); }
+      ctx.fillStyle = 'rgba(255,255,255,' + (0.85 * a).toFixed(3) + ')'; ctx.beginPath(); ctx.arc(cx, cy, Math.max(1.5, u / 300), 0, TAU); ctx.fill();
+    }
+    if (user.done || !scan.source) return;
+    // The squares appear once the cross is showing. Then they light one after another, never faster than the eye
+    // can follow, until as many are lit as the share of the message that has arrived.
+    var key = K ? rc.id + ':' + rc.len + ':' + rc.block : '';
+    if (key !== user.key && (!K || (user.aim > 0.85 && now - user.tAim > 1350))) { // the cross is shown on its own for a moment first
+      user.key = key; user.tGrid = now; user.tLit = now + 450;
+      if (K) userSquares(rc); else { $('ugrid').textContent = ''; user.count = 0; user.lit = 0; }
+    }
+    if (user.count && user.key === key) {
+      var want = rc.done ? user.count : Math.min(user.count, Math.floor(user.count * rank / K + 1e-9)), gap = Math.max(45, Math.min(260, 900 / user.count));
+      if (user.lit > want) { user.lit = want; for (i = 0; i < user.count; i++) $('ugrid').children[user.order[i]].classList.toggle('on', i < want); }
+      if (user.lit < want && now - user.tLit > gap) {
+        $('ugrid').children[user.order[user.lit]].classList.add('on');
+        user.lit++; user.tLit = now; $('ugrid').setAttribute('aria-valuenow', Math.round(100 * user.lit / user.count));
+      }
+      // When every square is lit and has been seen for a moment, the message fades in.
+      if (got && user.lit === user.count && now - user.tLit > 700) { userDone(); $('ustatus').textContent = ''; return; }
+    }
+    var status = !live || !scan.last ? 'Starting the camera.' : got ? '' : !found ? (K ? 'Lost the pattern. Point at it again.' : 'Point the camera at the pattern. Keep all four corner rings in view.') : !K ? 'Found it. Hold steady.' : 'Receiving. ' + rank + ' of ' + K + '.';
+    if ($('ustatus').textContent !== status) $('ustatus').textContent = status;
+  }
   // ================= HOW =================
   function coreSource() { return $('core-src').textContent.trim(); }
   $('codeBox').addEventListener('toggle', function () { if (this.open && !$('codePre').textContent) $('codePre').textContent = coreSource(); });
@@ -2859,24 +3048,29 @@ details.settings .field{margin-top:12px}
   // ================= ROUTING AND LOOP =================
   function route() {
     var h = (location.hash || '#make').slice(1);
-    if (['make', 'scan', 'how'].indexOf(h) < 0) h = 'make';
+    if (['make', 'scan', 'user', 'how'].indexOf(h) < 0) h = 'make';
+    var was = current;
     current = h;
-    ['make', 'scan', 'how'].forEach(function (n) { $('view-' + n).hidden = n !== h; });
+    ['make', 'scan', 'user', 'how'].forEach(function (n) { $('view-' + n).hidden = n !== h; });
     Array.prototype.forEach.call(document.querySelectorAll('.tabs a'), function (a) {
       if (a.getAttribute('data-tab') === h) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
-    if (h === 'scan') { if (!scan.source && !scan.auto) { scan.auto = true; startSim(); } scan.mapKey = ''; updateScanUI(true); }
+    if (was === 'user' && h !== 'user' && scan.source === 'live') stopSource(); // leaving the User tab closes its camera
+    if (h === 'scan') { if (!scan.source) { scan.auto = true; startSim(); } scan.mapKey = ''; updateScanUI(true); }
+    else if (h === 'user') userEnter();
     else if (scan.source === 'clip' || scan.source === 'live') stopSource();
     if (h === 'make') sizePattern();
   }
   window.addEventListener('hashchange', route);
   function loop(now) {
     requestAnimationFrame(loop);
-    var showMake = current === 'make' || make.large, simOn = current === 'scan' && scan.source === 'sim';
-    if (!make.sender || (!showMake && !simOn)) return;
-    advance(now);
-    if (showMake) drawPattern(pctx, Math.min(pcanvas.width, pcanvas.height), make, pcanvas.width, pcanvas.height);
-    if (simOn) simStep(now);
+    var showMake = current === 'make' || make.large, simOn = (current === 'scan' || current === 'user') && scan.source === 'sim';
+    if (make.sender && (showMake || simOn)) {
+      advance(now);
+      if (showMake) drawPattern(pctx, Math.min(pcanvas.width, pcanvas.height), make, pcanvas.width, pcanvas.height);
+      if (simOn) simStep(now);
+    }
+    if (current === 'user') userRender(now);
   }
   // Saving a file: make a link to the data and click it.
   downloads = {

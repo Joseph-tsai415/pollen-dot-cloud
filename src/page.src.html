@@ -77,9 +77,11 @@ input[type="color"]{width:56px;height:46px;padding:2px;border:1px solid var(--li
 </header>
 
 <div class="wrap">
+<video id="clipVideo" muted playsinline preload="auto"></video>
 <nav class="tabs" aria-label="Views">
   <a href="#make" data-tab="make" aria-current="page">Make</a>
   <a href="#scan" data-tab="scan">Scan</a>
+  <a href="#user" data-tab="user">User</a>
   <a href="#how" data-tab="how">How it works</a>
 </nav>
 
@@ -322,7 +324,6 @@ details.settings .field{margin-top:12px}
         <canvas id="view" width="600" height="800" role="img" aria-label="Camera picture with the pattern outlined"></canvas>
         <div class="camera-empty" id="camEmpty">Pick a source below to start.</div>
         <span class="src-label" id="srcLabel" hidden>Simulated camera</span>
-        <video id="clipVideo" muted playsinline preload="auto"></video>
       </div>
       <div class="sources">
         <button class="btn" type="button" id="srcSim" aria-pressed="false">Test on this device</button>
@@ -407,6 +408,55 @@ details.settings .field{margin-top:12px}
 .doc details summary{font-weight:700;cursor:pointer}
 .doc details pre{border:0;padding:12px 0 0;max-height:420px;overflow:auto}
 </style>
+<!-- ============ USER ============ -->
+<style>
+.ustage{position:relative;background:var(--stage);color:#FFFFFF;border-radius:18px;overflow:hidden;height:clamp(420px,calc(100vh - var(--make-top,129px) - 28px),920px);height:clamp(420px,calc(100dvh - var(--make-top,129px) - 28px),920px)}
+.ustage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.ugrid{position:absolute;inset:0;transition:opacity .9s;pointer-events:none}
+.ugrid.gone{opacity:0}
+.usq{position:absolute;border-radius:24%;background:#FFD23F;opacity:.13;transform:translate(-50%,-50%) scale(.78);transition:opacity .6s,transform .6s}
+.usq.on{opacity:1;transform:translate(-50%,-50%) scale(1)}
+.ustatus{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);margin:0;width:max-content;max-width:calc(100% - 32px);padding:8px 16px;border-radius:18px;background:rgba(10,16,32,.72);font-size:16px;font-weight:600;text-align:center;transition:opacity .5s}
+.ustatus:empty{opacity:0}
+.ustart{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;background:rgba(10,16,32,.86)}
+.ustart p{margin:0;max-width:34ch;font-size:18px}
+.ustart .btn{border-color:#FFD23F;background:#FFD23F;color:#10192E}
+.ustart .btn.ghost{background:transparent;color:#FFFFFF;border-color:rgba(255,255,255,.4)}
+.uresult{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:28px 22px 64px;text-align:center;opacity:0;transition:opacity 1.2s;overflow:auto}
+.uresult.show{opacity:1}
+.uresult #uText{margin:0;max-width:100%;font-size:clamp(20px,5.4vw,34px);font-weight:600;line-height:1.35;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.uresult #uText.long{font-size:18px;font-weight:500;text-align:left}
+.uresult img{max-width:100%;max-height:62%;border-radius:12px;object-fit:contain}
+.uresult .umeta{margin:0;color:rgba(255,255,255,.7);font-size:15px}
+.uactions{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
+.uactions .btn{border-color:#FFD23F;background:#FFD23F;color:#10192E}
+.uactions .btn.ghost{background:transparent;color:#FFFFFF;border-color:rgba(255,255,255,.4)}
+</style>
+<section id="view-user" class="view" hidden>
+  <div class="ustage" id="ustage">
+    <canvas id="userView" width="360" height="640" role="img" aria-label="Camera picture. It fades to an aiming cross once the pattern is found."></canvas>
+    <div class="ugrid" id="ugrid" role="progressbar" aria-label="Message received" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+    <div class="uresult" id="uresult" hidden>
+      <p id="uText"></p>
+      <img id="uImg" alt="The picture that was received" hidden>
+      <p class="umeta" id="uMeta" hidden></p>
+      <div class="uactions">
+        <a class="btn small" id="uOpen" target="_blank" rel="noopener noreferrer" hidden>Open link</a>
+        <button class="btn small" id="uCopy" type="button" hidden>Copy text</button>
+        <button class="btn small" id="uSave" type="button" hidden>Save</button>
+        <button class="btn ghost small" id="uAgain" type="button">Scan another</button>
+      </div>
+      <p class="umeta" id="uNote" role="status" aria-live="polite"></p>
+    </div>
+    <p class="ustatus" id="ustatus" role="status" aria-live="polite"></p>
+    <div class="ustart" id="ustart">
+      <p id="ustartText">Point your camera at a Pollen pattern to receive its message.</p>
+      <button class="btn" id="uCam" type="button">Open the camera</button>
+      <button class="btn ghost" id="uDemo" type="button">Try it with the pattern from the Make tab</button>
+    </div>
+  </div>
+</section>
+
 <section id="view-how" class="view" hidden>
   <div class="doc">
     <h2 style="margin-top:0">What this is</h2>
@@ -427,6 +477,7 @@ details.settings .field{margin-top:12px}
       <li><strong>Turbulence.</strong> A slow swirl that stirs the dust. The data dots barely move.</li>
       <li><strong>4 ring anchors</strong> in the corners. The scanner uses them to find the pattern and to undo camera tilt. When colour is on, the middle of each ring shows one of the 4 data colours.</li>
       <li><strong>Blinking dots.</strong> Each pattern fades in, is held, and fades right out before the next one. The dots do not all start together, so they look like stars coming and going. In the middle of every blink all the dots are at full strength for a moment, and that is when the scanner reads the pattern. Then every dot is gone before the next pattern starts. The cloud keeps turning all the while. It slows as the dots reach full strength, so that it is on the pattern's own step when the scanner reads, and makes up the distance while they fade. One pattern per blink is far slower than the normal 3 to 15 a second, so this suits short messages. The stand-in dots can blink with the data dots, or each on its own: at its own pace and its own moment, so the stage keeps twinkling while the data dots are gone. You set how long a stand-in's own blink lasts and what share of that time it shows. Between blinks the data dots can be gone, or become decoration too. Then the data is shown early in the blink and briefly, and for the rest of it each data dot may twinkle once more in a colour of its own, like a stand-in dot. Those twinkles mean nothing, and the scanner ignores them because they never pass its checks.</li>
+      <li><strong>The User tab.</strong> This is the view for the person receiving. The camera opens. When it finds the four anchors, the camera picture fades away and leaves an aiming cross and four marks that follow the anchors. Squares spread across the screen fill in as the message arrives. Then the text or picture fades in. It uses the same scanner as the Scan tab, without the readings.</li>
       <li><strong>Anchor styles.</strong> The anchors can be dressed as a star, a flower or a ring with two moons, and their rings can take a colour from the dots. Every style keeps the three things the scanner looks for: a bright closed ring, a dark gap inside it, and a filled dot in the middle. Whatever is added is the same on opposite sides, so the middle of the shape stays exactly on the anchor's spot.</li>
       <li><strong>Softness and size.</strong> Decoration only.</li>
     </ul>

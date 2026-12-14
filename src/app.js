@@ -1251,7 +1251,7 @@
     }
     vctx.putImageData(sim.frame, 0, 0);
     var r = processFrame(d, W, H, now);
-    drawOverlay(r, W);
+    if (current !== 'user') drawOverlay(r, W);
     updateScanUI(false);
   }
   function startSim() {
@@ -1272,7 +1272,7 @@
     if (view.width !== W || view.height !== H) { view.width = W; view.height = H; }
     vctx.drawImage(video, 0, 0, W, H);
     var r = processFrame(vctx.getImageData(0, 0, W, H).data, W, H, now);
-    drawOverlay(r, W);
+    if (current !== 'user') drawOverlay(r, W); // the User tab shows the plain picture and draws its own marks
     updateScanUI(false);
   }
   function pumpVideo() {
@@ -1331,11 +1331,11 @@
     var liveBlocked = function () {
       if (scan.source !== 'live') return;
       stopSource();
+      if (current === 'user') userBlocked();
       scan.note = standalone ? 'The camera could not be opened. Allow camera access, or film a clip instead.' : 'The camera is blocked while this page is shown inside another page. Open it in its own tab, or film a clip instead.';
       updateScanUI(true);
     };
-    $('srcLive').hidden = false;
-    $('srcLive').addEventListener('click', function () {
+    var startLive = function () {
       stopSource(); scan.source = 'live'; labelSource('Live camera');
       if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) { liveBlocked(); return; }
       navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } })
@@ -1345,7 +1345,9 @@
         })
         .catch(liveBlocked);
       updateScanUI(true);
-    });
+    };
+    $('srcLive').hidden = false;
+    $('srcLive').addEventListener('click', startLive);
   }
   $('btnReset').addEventListener('click', function () {
     scan.receiver.reset(); scan.session = ''; scan.note = ''; scan.mapKey = ''; resetStats(); clearResult();
@@ -1359,15 +1361,151 @@
     catch (e) { say(el, false, '', 'Copy was blocked. Select the text and copy it by hand.'); }
   }
   $('btnCopy').addEventListener('click', function () { copyText(scan.resultText, $('copyNote')); });
-  $('btnSaveImg').addEventListener('click', function () {
+  function saveResult(el) {
     if (!downloads || !scan.resultBlob) return;
-    downloads.save({ filename: scan.resultName, data: scan.resultBlob }).then(function () { say($('copyNote'), true, 'Saved.'); })
+    downloads.save({ filename: scan.resultName, data: scan.resultBlob }).then(function () { say(el, true, 'Saved.'); })
       .catch(function (err) {
         if (err && err.code === 'declined') return;
-        say($('copyNote'), false, '', err && err.code === 'rejected_extension' ? 'This file type cannot be saved from here.' : 'The file could not be saved here.');
+        say(el, false, '', err && err.code === 'rejected_extension' ? 'This file type cannot be saved from here.' : 'The file could not be saved here.');
       });
-  });
+  }
+  $('btnSaveImg').addEventListener('click', function () { saveResult($('copyNote')); });
 
+  // ================= USER =================
+  // The view for the person receiving. It runs the same scanner as the Scan tab and shows none of the readings:
+  //   1. the camera picture, until the four anchors are found
+  //   2. then the picture fades away and leaves an aiming cross, with four marks that follow the anchors
+  //   3. squares spread over the screen fill in as the message arrives
+  //   4. the text or picture fades in
+  var user = { view: $('userView'), ctx: $('userView').getContext('2d'), cam: 1, aim: 0, lastQuad: -1e9, last: 0, key: '', count: 0, order: [], lit: 0, done: false, pts: null, tAim: 0, tGrid: 0, tLit: 0, demo: false };
+  function userShowStart(text, canCam) { $('ustartText').textContent = text; $('uCam').hidden = !canCam; $('ustart').hidden = false; $('ustatus').textContent = ''; }
+  function userBlocked() {
+    userShowStart(standalone ? 'The camera could not be opened. Allow camera access for this page and try again.' : 'The camera is blocked while this page is shown inside another page. Open it in its own tab to use your camera.', standalone);
+  }
+  // Clears the last message and gets ready for a new one.
+  function userReset() {
+    scan.receiver.reset(); scan.session = ''; scan.note = ''; scan.mapKey = ''; resetStats(); clearResult();
+    scan.scanner.lock = null; scan.scanner.misses = 0; scan.scanner.acc = null;
+    user.cam = 1; user.aim = 0; user.lastQuad = -1e9; user.key = ''; user.count = 0; user.lit = 0; user.done = false; user.pts = null; user.tAim = 0; user.tGrid = 0; user.tLit = 0;
+    $('ugrid').textContent = ''; $('ugrid').classList.remove('gone'); $('ugrid').setAttribute('aria-valuenow', 0);
+    $('uresult').classList.remove('show'); $('uresult').hidden = true; note($('uNote'), '');
+  }
+  function userBegin(kind) {
+    userReset(); $('ustart').hidden = true;
+    if (kind === 'sim') startSim(); else startLive();
+  }
+  // Opening the tab opens the camera, where the browser lets a page do that.
+  function userEnter() {
+    if (scan.source === 'live' && !user.done) { $('ustart').hidden = true; return; }
+    stopSource(); userReset();
+    if (standalone && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) userBegin('live'); else userBlocked();
+  }
+  $('uCam').addEventListener('click', function () { userBegin('live'); });
+  $('uDemo').addEventListener('click', function () { userBegin('sim'); });
+  $('uAgain').addEventListener('click', function () { var was = user.demo; userReset(); if (was) userBegin('sim'); else userEnter(); });
+  $('uCopy').addEventListener('click', function () { copyText(scan.resultText, $('uNote')); });
+  $('uSave').addEventListener('click', function () { saveResult($('uNote')); });
+  // The progress squares. They are spread evenly over the whole screen, not packed in a row: the screen is cut into
+  // a grid with more cells than squares, and the squares take cells at even steps through it. Three squares on a
+  // 3 by 3 grid sit in cells 1, 5 and 9. A long message gets at most 64 squares, each standing for a run of blocks.
+  function userSquares(rc) {
+    var grid = $('ugrid'), N = Math.min(rc.blocks, 64), n = N === 1 ? 1 : Math.ceil(Math.sqrt(N)) + 1, i;
+    var box = $('ustage'), cell = Math.min(box.clientWidth, box.clientHeight) * 0.84 / n, size = Math.max(8, Math.min(42, cell * 0.4));
+    grid.textContent = ''; user.count = N; user.lit = 0; user.order = [];
+    for (i = 0; i < N; i++) {
+      var at = N === 1 ? 0 : Math.round(i * (n * n - 1) / (N - 1)), col = at % n, row = Math.floor(at / n), sq = document.createElement('span');
+      sq.className = 'usq'; sq.style.width = sq.style.height = size + 'px';
+      sq.style.left = (8 + 84 * (col + 0.5) / n) + '%'; sq.style.top = (8 + 84 * (row + 0.5) / n) + '%';
+      grid.appendChild(sq); user.order.push(i);
+    }
+    // They light in a mixed-up order, the same each time for the same message.
+    var seed = (rc.id || 1) * 2654435761 >>> 0;
+    for (i = N - 1; i > 0; i--) { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; var j = seed % (i + 1), t = user.order[i]; user.order[i] = user.order[j]; user.order[j] = t; }
+  }
+  function userDone() {
+    user.done = true; user.demo = scan.source === 'sim';
+    var text = $('uText'), img = $('uImg'), meta = $('uMeta'), isText = !scan.resultBlob;
+    text.hidden = false; img.hidden = true; meta.hidden = true; $('uOpen').hidden = true; $('uCopy').hidden = !isText; $('uSave').hidden = !(scan.resultBlob && downloads);
+    if (isText) {
+      var t = scan.resultText || $('resultText').textContent;
+      text.textContent = t; text.className = t.length > 220 ? 'long' : '';
+      if (/^https?:\/\/[^\s]+$/.test(t.trim())) { $('uOpen').href = t.trim(); $('uOpen').hidden = false; } // a web address can be opened
+    } else if (scan.resultUrl) {
+      img.onload = function () { meta.textContent = $('resultMeta').textContent; meta.hidden = false; };
+      img.onerror = function () { img.hidden = true; text.hidden = false; text.textContent = 'File received and checked. This browser cannot show this picture type.'; };
+      img.src = scan.resultUrl; img.hidden = false; text.hidden = true;
+    } else { text.textContent = 'File received and checked: ' + scan.resultName; text.className = ''; }
+    $('uSave').textContent = scan.resultUrl ? 'Save picture' : 'Save file';
+    $('ugrid').classList.add('gone'); $('uresult').hidden = false;
+    requestAnimationFrame(function () { requestAnimationFrame(function () { $('uresult').classList.add('show'); }); });
+    if (scan.source === 'live') stopSource(); // the camera is no longer needed
+  }
+  // Draws the User view. Called for every animation frame while the tab is open, so the fades are smooth.
+  function userRender(now) {
+    var cv = user.view, ctx = user.ctx, cw = cv.clientWidth, ch = cv.clientHeight, dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (!cw || !ch) return;
+    var W = Math.round(cw * dpr), H = Math.round(ch * dpr), dt = Math.min(100, now - (user.last || now)), i;
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    user.last = now;
+    var rc = scan.receiver, r = scan.source ? scan.last : null, live = !!scan.source && view.width > 0;
+    if (r && r.quad) user.lastQuad = now;
+    var got = rc.done && scan.shown, found = got || now - user.lastQuad < 900, K = rc.blocks || 0, rank = rc.done ? K : rc.rank || 0;
+    // The scanner can finish in a fraction of a second, which is too quick to follow. So the view takes its own
+    // time: each stage is shown for a moment before the next one starts, however fast the message arrived.
+    if (!found) user.tAim = 0; else if (!user.tAim) user.tAim = now;
+    var locked = found && now - user.tAim > 450; // the picture stays a moment after the pattern is found, then fades
+    var camTo = user.done || locked ? 0 : 1, aimTo = locked && !user.done ? 1 : 0, ease = 1 - Math.exp(-dt / 260);
+    if (reduceMotion) ease = 1;
+    user.cam += (camTo - user.cam) * ease; user.aim += (aimTo - user.aim) * ease;
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.fillStyle = '#0A1020'; ctx.fillRect(0, 0, W, H);
+    // The camera picture fills the stage, cropped at the sides or at the top and bottom as needed.
+    var sc = live ? Math.max(W / view.width, H / view.height) : 1, ox = live ? (W - view.width * sc) / 2 : 0, oy = live ? (H - view.height * sc) / 2 : 0;
+    if (live && user.cam > 0.01 && !user.done) { ctx.globalAlpha = user.cam; ctx.drawImage(view, ox, oy, view.width * sc, view.height * sc); ctx.globalAlpha = 1; }
+    if (user.aim > 0.01) {
+      var a = user.aim, cx = W / 2, cy = H / 2, u = Math.min(W, H), q;
+      // Four marks follow the anchors, gliding rather than jumping.
+      if (r && r.quad) {
+        if (!user.pts) user.pts = r.quad.map(function (p) { return { x: ox + p.x * sc, y: oy + p.y * sc }; });
+        for (i = 0; i < 4; i++) { user.pts[i].x += (ox + r.quad[i].x * sc - user.pts[i].x) * Math.min(1, ease * 2.2); user.pts[i].y += (oy + r.quad[i].y * sc - user.pts[i].y) * Math.min(1, ease * 2.2); }
+      }
+      if (user.pts) {
+        var mx = 0, my = 0;
+        for (i = 0; i < 4; i++) { mx += user.pts[i].x / 4; my += user.pts[i].y / 4; }
+        ctx.strokeStyle = 'rgba(255,210,63,' + (0.9 * a).toFixed(3) + ')'; ctx.lineWidth = Math.max(2, u / 260); ctx.lineCap = 'round';
+        for (i = 0; i < 4; i++) { // a corner bracket at each anchor, opening toward the middle of the pattern
+          var p = user.pts[i], dx = mx - p.x > 0 ? 1 : -1, dy = my - p.y > 0 ? 1 : -1, arm = u * 0.05;
+          ctx.beginPath(); ctx.moveTo(p.x + dx * arm, p.y); ctx.lineTo(p.x, p.y); ctx.lineTo(p.x, p.y + dy * arm); ctx.stroke();
+        }
+        // a small ring on the middle of the pattern: bring it onto the cross
+        ctx.strokeStyle = 'rgba(255,210,63,' + (0.55 * a).toFixed(3) + ')'; ctx.beginPath(); ctx.arc(mx, my, u * 0.018, 0, TAU); ctx.stroke();
+      }
+      // The aiming cross in the middle of the screen: four short lines with a gap between them.
+      ctx.strokeStyle = 'rgba(255,255,255,' + (0.85 * a).toFixed(3) + ')'; ctx.lineWidth = Math.max(1.5, u / 360);
+      var g0 = u * 0.035, g1 = u * 0.1;
+      for (q = 0; q < 4; q++) { var ax = q === 0 ? 1 : q === 2 ? -1 : 0, ay = q === 1 ? 1 : q === 3 ? -1 : 0; ctx.beginPath(); ctx.moveTo(cx + ax * g0, cy + ay * g0); ctx.lineTo(cx + ax * g1, cy + ay * g1); ctx.stroke(); }
+      ctx.fillStyle = 'rgba(255,255,255,' + (0.85 * a).toFixed(3) + ')'; ctx.beginPath(); ctx.arc(cx, cy, Math.max(1.5, u / 300), 0, TAU); ctx.fill();
+    }
+    if (user.done || !scan.source) return;
+    // The squares appear once the cross is showing. Then they light one after another, never faster than the eye
+    // can follow, until as many are lit as the share of the message that has arrived.
+    var key = K ? rc.id + ':' + rc.len + ':' + rc.block : '';
+    if (key !== user.key && (!K || (user.aim > 0.85 && now - user.tAim > 1350))) { // the cross is shown on its own for a moment first
+      user.key = key; user.tGrid = now; user.tLit = now + 450;
+      if (K) userSquares(rc); else { $('ugrid').textContent = ''; user.count = 0; user.lit = 0; }
+    }
+    if (user.count && user.key === key) {
+      var want = rc.done ? user.count : Math.min(user.count, Math.floor(user.count * rank / K + 1e-9)), gap = Math.max(45, Math.min(260, 900 / user.count));
+      if (user.lit > want) { user.lit = want; for (i = 0; i < user.count; i++) $('ugrid').children[user.order[i]].classList.toggle('on', i < want); }
+      if (user.lit < want && now - user.tLit > gap) {
+        $('ugrid').children[user.order[user.lit]].classList.add('on');
+        user.lit++; user.tLit = now; $('ugrid').setAttribute('aria-valuenow', Math.round(100 * user.lit / user.count));
+      }
+      // When every square is lit and has been seen for a moment, the message fades in.
+      if (got && user.lit === user.count && now - user.tLit > 700) { userDone(); $('ustatus').textContent = ''; return; }
+    }
+    var status = !live || !scan.last ? 'Starting the camera.' : got ? '' : !found ? (K ? 'Lost the pattern. Point at it again.' : 'Point the camera at the pattern. Keep all four corner rings in view.') : !K ? 'Found it. Hold steady.' : 'Receiving. ' + rank + ' of ' + K + '.';
+    if ($('ustatus').textContent !== status) $('ustatus').textContent = status;
+  }
   // ================= HOW =================
   function coreSource() { return $('core-src').textContent.trim(); }
   $('codeBox').addEventListener('toggle', function () { if (this.open && !$('codePre').textContent) $('codePre').textContent = coreSource(); });
@@ -1381,24 +1519,29 @@
   // ================= ROUTING AND LOOP =================
   function route() {
     var h = (location.hash || '#make').slice(1);
-    if (['make', 'scan', 'how'].indexOf(h) < 0) h = 'make';
+    if (['make', 'scan', 'user', 'how'].indexOf(h) < 0) h = 'make';
+    var was = current;
     current = h;
-    ['make', 'scan', 'how'].forEach(function (n) { $('view-' + n).hidden = n !== h; });
+    ['make', 'scan', 'user', 'how'].forEach(function (n) { $('view-' + n).hidden = n !== h; });
     Array.prototype.forEach.call(document.querySelectorAll('.tabs a'), function (a) {
       if (a.getAttribute('data-tab') === h) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
-    if (h === 'scan') { if (!scan.source && !scan.auto) { scan.auto = true; startSim(); } scan.mapKey = ''; updateScanUI(true); }
+    if (was === 'user' && h !== 'user' && scan.source === 'live') stopSource(); // leaving the User tab closes its camera
+    if (h === 'scan') { if (!scan.source) { scan.auto = true; startSim(); } scan.mapKey = ''; updateScanUI(true); }
+    else if (h === 'user') userEnter();
     else if (scan.source === 'clip' || scan.source === 'live') stopSource();
     if (h === 'make') sizePattern();
   }
   window.addEventListener('hashchange', route);
   function loop(now) {
     requestAnimationFrame(loop);
-    var showMake = current === 'make' || make.large, simOn = current === 'scan' && scan.source === 'sim';
-    if (!make.sender || (!showMake && !simOn)) return;
-    advance(now);
-    if (showMake) drawPattern(pctx, Math.min(pcanvas.width, pcanvas.height), make, pcanvas.width, pcanvas.height);
-    if (simOn) simStep(now);
+    var showMake = current === 'make' || make.large, simOn = (current === 'scan' || current === 'user') && scan.source === 'sim';
+    if (make.sender && (showMake || simOn)) {
+      advance(now);
+      if (showMake) drawPattern(pctx, Math.min(pcanvas.width, pcanvas.height), make, pcanvas.width, pcanvas.height);
+      if (simOn) simStep(now);
+    }
+    if (current === 'user') userRender(now);
   }
   // Saving a file: make a link to the data and click it.
   downloads = {

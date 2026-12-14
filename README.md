@@ -7,8 +7,10 @@ Pollen sends a message as light. Text or a picture becomes a tumbling cloud of g
 ## How to use it
 
 1. Open the page on one device. In **Make**, type some text or choose a picture.
-2. Open the page on a second device. In **Scan**, press **Use live camera** and point it at the first screen.
-3. Keep the whole dark stage in view. The block grid fills in as packets arrive.
+2. Open the page on a second device and go to **User**. The camera opens. Point it at the first screen.
+3. When the four corner rings are found, the camera picture fades to an aiming cross. Squares fill in as the message arrives, and then the text or picture fades in.
+
+**Scan** does the same job and also shows every reading, for testing. Press **Use live camera** there.
 
 With one device only, press **Test on this device** in Scan. It reads the pattern through a simulated camera.
 
