@@ -1085,18 +1085,22 @@
     scan.scanner.average = $('avgTime').checked;
     var gray = scan.scanner.grayFromRGBA(rgba, W, H), r = scan.scanner.read(gray, W, H, rgba), s = scan.stats, took = false;
     s.seen++; s.anchors = r.anchors.length; scan.last = r;
+    // fresh: this camera frame brought a packet that had not been seen before. The screen holds each pattern for
+    // several camera frames, so the same packet is usually read more than once.
+    var fresh = false;
     for (var i = 0; i < r.packets.length; i++) {
-      var out = scan.receiver.push(r.packets[i]), key = scan.receiver.id + ':' + scan.receiver.len + ':' + scan.receiver.block;
+      var wasDone = scan.receiver.done, out = scan.receiver.push(r.packets[i]), key = scan.receiver.id + ':' + scan.receiver.len + ':' + scan.receiver.block;
       if (out === 'bad') { scan.note = 'The message failed its final check. Starting again.'; scan.session = ''; resetStats(); clearResult(); return r; }
       if (key !== scan.session && out !== 'other') { scan.session = key; resetStats(); s = scan.stats; s.seen = 1; s.anchors = r.anchors.length; s.tFirst = now; clearResult(); }
       if (out !== 'other') took = true;
+      if (out === 'new' || out === 'extra' || (out === 'done' && !wasDone)) fresh = true;
     }
     if (took) {
       s.read++; s.fixSum += r.fixedDots; s.fixLast = r.fixedDots; s.contrast = r.contrast; s.margin = r.margin; s.tilt = r.step; scan.note = '';
       s.kind = KIND_NAME[r.kinds[0]]; s.level = LEVEL_NAME[r.level]; if (r.averaged) s.avg++;
       if (scan.receiver.done && !s.tDone) s.tDone = now;
       if (scan.receiver.done && !scan.shown) showResult();
-      if (current === 'user') userCatch(r, rgba, W, H, now);
+      if (current === 'user' && fresh) userCatch(r, rgba, W, H, now); // only new data throws out dots, not a second look at the same pattern
     } else if (r.quad && !r.packets.length) s.unclear++;
     return r;
   }
@@ -1387,7 +1391,7 @@
   function userReset() {
     scan.receiver.reset(); scan.session = ''; scan.note = ''; scan.mapKey = ''; resetStats(); clearResult();
     scan.scanner.lock = null; scan.scanner.misses = 0; scan.scanner.acc = null;
-    user.cam = 1; user.aim = 0; user.lastQuad = -1e9; user.key = ''; user.count = 0; user.lit = 0; user.done = false; user.pts = null; user.tAim = 0; user.tGrid = 0; user.tLit = 0; user.bursts = []; user.tCatch = -1e9; user.h = null;
+    user.cam = 1; user.aim = 0; user.lastQuad = -1e9; user.key = ''; user.count = 0; user.lit = 0; user.done = false; user.pts = null; user.tAim = 0; user.tGrid = 0; user.tLit = 0; user.bursts = []; user.tCatch = -1e9; user.h = null; user.thrown = 0; $('ustage').setAttribute('data-bursts', 0);
     $('ugrid').textContent = ''; $('ugrid').classList.remove('gone'); $('ugrid').setAttribute('aria-valuenow', 0);
     $('uresult').classList.remove('show'); $('uresult').hidden = true; note($('uNote'), '');
   }
@@ -1441,7 +1445,8 @@
     requestAnimationFrame(function () { requestAnimationFrame(function () { $('uresult').classList.add('show'); }); });
     if (scan.source === 'live') stopSource(); // the camera is no longer needed
   }
-  // Each time the scanner reads a pattern, the view shows some of what it caught: about one dot in three, in the
+  // Each time the scanner reads a pattern it has not read before, the view shows some of what it caught: about one
+  // dot in three, in the
   // place and the colour the camera saw it. This is for show, so it does not need every dot, and a different third
   // is taken each time. They are kept as a "burst". userRender draws a burst flying outward from the pattern until
   // it is spread far wider than the pattern itself, while the dots stay their own small size, and fading.
@@ -1466,6 +1471,7 @@
     if (!any) return;
     user.tCatch = now;
     user.bursts.push({ t: now, groups: groups, size: Math.max(1.4, F.POS_DOT_R * r.scale * 1.3) });
+    user.thrown = (user.thrown || 0) + 1; $('ustage').setAttribute('data-bursts', user.thrown); // a count, for testing
     if (user.bursts.length > 4) user.bursts.shift();
   }
   // Draws the User view. Called for every animation frame while the tab is open, so the fades are smooth.
