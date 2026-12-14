@@ -477,7 +477,7 @@ details.settings .field{margin-top:12px}
       <li><strong>Turbulence.</strong> A slow swirl that stirs the dust. The data dots barely move.</li>
       <li><strong>4 ring anchors</strong> in the corners. The scanner uses them to find the pattern and to undo camera tilt. When colour is on, the middle of each ring shows one of the 4 data colours.</li>
       <li><strong>Blinking dots.</strong> Each pattern fades in, is held, and fades right out before the next one. The dots do not all start together, so they look like stars coming and going. In the middle of every blink all the dots are at full strength for a moment, and that is when the scanner reads the pattern. Then every dot is gone before the next pattern starts. The cloud keeps turning all the while. It slows as the dots reach full strength, so that it is on the pattern's own step when the scanner reads, and makes up the distance while they fade. One pattern per blink is far slower than the normal 3 to 15 a second, so this suits short messages. The stand-in dots can blink with the data dots, or each on its own: at its own pace and its own moment, so the stage keeps twinkling while the data dots are gone. You set how long a stand-in's own blink lasts and what share of that time it shows. Between blinks the data dots can be gone, or become decoration too. Then the data is shown early in the blink and briefly, and for the rest of it each data dot may twinkle once more in a colour of its own, like a stand-in dot. Those twinkles mean nothing, and the scanner ignores them because they never pass its checks.</li>
-      <li><strong>The User tab.</strong> This is the view for the person receiving. The camera opens. When it finds the four anchors, the camera picture fades away and leaves an aiming frame: the edge of the stage, a bracket at each corner and a cross in the middle. The frame is drawn through the same perspective map the scanner uses, so it tilts and leans exactly as the pattern does in the camera. Each time a pattern is read, about one in five of the dots the camera caught is drawn where it saw it, in the colour it saw, much larger than life. They jump out and fade. This part is for show. Squares spread across the screen fill in as the message arrives. Then the text or picture fades in. It uses the same scanner as the Scan tab, without the readings.</li>
+      <li><strong>The User tab.</strong> This is the view for the person receiving. The camera opens. When it finds the four anchors, the camera picture fades away and leaves an aiming frame: the edge of the stage, a bracket at each corner and a cross in the middle. The frame is drawn through the same perspective map the scanner uses, so it tilts and leans exactly as the pattern does in the camera. Each time a pattern is read, about one in three of the dots the camera caught is drawn where it saw it, in the colour it saw. Then they fly outward until they are spread to almost three times the width of the pattern, past the edges of the screen, and fade. Only the spacing grows: the dots keep their own small size. This part is for show. Squares spread across the screen fill in as the message arrives. Then the text or picture fades in. It uses the same scanner as the Scan tab, without the readings.</li>
       <li><strong>Anchor styles.</strong> The anchors can be dressed as a star, a flower or a ring with two moons, and their rings can take a colour from the dots. Every style keeps the three things the scanner looks for: a bright closed ring, a dark gap inside it, and a filled dot in the middle. Whatever is added is the same on opposite sides, so the middle of the shape stays exactly on the anchor's spot.</li>
       <li><strong>Softness and size.</strong> Decoration only.</li>
     </ul>
@@ -2970,17 +2970,16 @@ details.settings .field{margin-top:12px}
     requestAnimationFrame(function () { requestAnimationFrame(function () { $('uresult').classList.add('show'); }); });
     if (scan.source === 'live') stopSource(); // the camera is no longer needed
   }
-  // Each time the scanner reads a pattern, the view shows some of what it caught: about one dot in five, drawn much
-  // larger than life with a soft glow, in the place and the colour the camera saw it. This is for show, so it does
-  // not need every dot, and a different fifth is taken each time. They are painted once into a small picture,
-  // a "burst", which userRender then draws jumping out and fading. One picture per burst keeps this cheap on a phone.
+  // Each time the scanner reads a pattern, the view shows some of what it caught: about one dot in three, in the
+  // place and the colour the camera saw it. This is for show, so it does not need every dot, and a different third
+  // is taken each time. They are kept as a "burst". userRender draws a burst flying outward from the pattern until
+  // it is spread far wider than the pattern itself, while the dots stay their own small size, and fading.
   // A dot is looked for a little way round its spot, because when position carries data the dot sits to one side.
   function userCatch(r, rgba, W, H, now) {
     if (!r.points || now - user.tCatch < 260) return; // no more than four bursts a second
-    var n = F.DOTS, reach = Math.max(1, Math.round(F.POS_SHIFT * r.scale) + 1), size = Math.max(5, F.POS_DOT_R * r.scale * 4.2), i, dx, dy;
-    user.turn = ((user.turn || 0) + 1) % 5;
-    var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9, found = [];
-    for (i = user.turn; i < n; i += 5) {
+    var n = F.DOTS, reach = Math.max(1, Math.round(F.POS_SHIFT * r.scale) + 1), i, dx, dy, groups = {}, any = false;
+    user.turn = ((user.turn || 0) + 1) % 3;
+    for (i = user.turn; i < n; i += 3) {
       var px = Math.round(r.points.x[i]), py = Math.round(r.points.y[i]), best = 0, bx = px, by = py, bo = 0;
       if (px < reach || py < reach || px >= W - reach || py >= H - reach) continue;
       for (dy = -reach; dy <= reach; dy++) for (dx = -reach; dx <= reach; dx++) {
@@ -2988,20 +2987,14 @@ details.settings .field{margin-top:12px}
         if (v > best) { best = v; bx = px + dx; by = py + dy; bo = o; }
       }
       if (best < 70) continue; // an unlit dot: nothing to show
-      var k = 255 / best; // shown at full brightness, in the hue the camera saw
-      found.push(bx, by, Math.min(255, Math.round(rgba[bo] * k)), Math.min(255, Math.round(rgba[bo + 1] * k)), Math.min(255, Math.round(rgba[bo + 2] * k)));
-      if (bx < x0) x0 = bx; if (bx > x1) x1 = bx; if (by < y0) y0 = by; if (by > y1) y1 = by;
+      // Shown at full brightness, in the hue the camera saw. Colours are rounded to a few steps, so dots of
+      // nearly the same colour can be drawn together in one go.
+      var k = 255 / best, css = 'rgb(' + Math.min(255, Math.round(rgba[bo] * k / 36) * 36) + ',' + Math.min(255, Math.round(rgba[bo + 1] * k / 36) * 36) + ',' + Math.min(255, Math.round(rgba[bo + 2] * k / 36) * 36) + ')';
+      (groups[css] || (groups[css] = [])).push(bx, by); any = true;
     }
-    if (!found.length) return;
-    var pad = Math.ceil(size * 1.9) + 2, cv = document.createElement('canvas'), g;
-    x0 -= pad; y0 -= pad; cv.width = Math.max(1, Math.ceil(x1 - x0 + pad)); cv.height = Math.max(1, Math.ceil(y1 - y0 + pad)); g = cv.getContext('2d');
-    for (i = 0; i < found.length; i += 5) { // a wide soft glow, then the dot itself
-      var rgb = found[i + 2] + ',' + found[i + 3] + ',' + found[i + 4], gx = found[i] - x0, gy = found[i + 1] - y0;
-      g.fillStyle = 'rgba(' + rgb + ',0.22)'; g.beginPath(); g.arc(gx, gy, size * 1.9, 0, TAU); g.fill();
-      g.fillStyle = 'rgb(' + rgb + ')'; g.beginPath(); g.arc(gx, gy, size * 0.75, 0, TAU); g.fill();
-    }
+    if (!any) return;
     user.tCatch = now;
-    user.bursts.push({ t: now, canvas: cv, x: x0, y: y0 });
+    user.bursts.push({ t: now, groups: groups, size: Math.max(1.4, F.POS_DOT_R * r.scale * 1.3) });
     if (user.bursts.length > 4) user.bursts.shift();
   }
   // Draws the User view. Called for every animation frame while the tab is open, so the fades are smooth.
@@ -3073,21 +3066,31 @@ details.settings .field{margin-top:12px}
       ctx.strokeStyle = 'rgba(255,255,255,' + (0.38 * a).toFixed(3) + ')'; ctx.lineWidth = Math.max(1, u / 520);
       ctx.beginPath(); ctx.arc(cx, cy, u * 0.045, 0, TAU); ctx.stroke();
     }
-    // What the camera caught: each burst of dots jumps out from the middle of the pattern, growing, and fades.
+    // What the camera caught. Each burst starts on the pattern, where the dots really are, and flies outward from
+    // its middle until it is spread to almost three times the pattern's width, well past the edges of the screen.
+    // Only the spacing grows. The dots keep their own small size. Then it is gone.
     if (user.bursts.length && !user.done) {
-      var keep = [], cxp = W / 2, cyp = H / 2, life = reduceMotion ? 300 : 850;
+      var keep = [], cxp = W / 2, cyp = H / 2, life = reduceMotion ? 300 : 950;
       if (hm) { var c0 = at(0, 0); cxp = c0[0]; cyp = c0[1]; }
       ctx.globalCompositeOperation = 'lighter';
       for (var bi = 0; bi < user.bursts.length; bi++) {
         var B = user.bursts[bi], age = (now - B.t) / life;
         if (age >= 1) continue;
         keep.push(B);
-        var grow = reduceMotion ? 1 : 1 + 0.5 * (1 - (1 - age) * (1 - age)); // quick at first, then easing off
-        ctx.globalAlpha = 0.9 * Math.pow(1 - age, 1.4);
-        ctx.setTransform(grow, 0, 0, grow, cxp * (1 - grow), cyp * (1 - grow));
-        ctx.drawImage(B.canvas, ox + B.x * sc, oy + B.y * sc, B.canvas.width * sc, B.canvas.height * sc);
+        var wide = reduceMotion ? 1 : 1 + 1.9 * (1 - Math.pow(1 - age, 2.4)), rad = Math.max(1.5, B.size * sc); // quick at first, then easing off
+        ctx.globalAlpha = Math.pow(1 - age, 1.3);
+        for (var css in B.groups) {
+          var g2 = B.groups[css];
+          ctx.fillStyle = css; ctx.beginPath();
+          for (i = 0; i < g2.length; i += 2) {
+            var sx2 = cxp + (ox + g2[i] * sc - cxp) * wide, sy2 = cyp + (oy + g2[i + 1] * sc - cyp) * wide;
+            if (sx2 < -rad || sy2 < -rad || sx2 > W + rad || sy2 > H + rad) continue; // flown off the screen
+            ctx.moveTo(sx2 + rad, sy2); ctx.arc(sx2, sy2, rad, 0, TAU);
+          }
+          ctx.fill();
+        }
       }
-      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
       user.bursts = keep;
     }
     if (user.done || !scan.source) return;
