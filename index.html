@@ -477,7 +477,7 @@ details.settings .field{margin-top:12px}
       <li><strong>Turbulence.</strong> A slow swirl that stirs the dust. The data dots barely move.</li>
       <li><strong>4 ring anchors</strong> in the corners. The scanner uses them to find the pattern and to undo camera tilt. When colour is on, the middle of each ring shows one of the 4 data colours.</li>
       <li><strong>Blinking dots.</strong> Each pattern fades in, is held, and fades right out before the next one. The dots do not all start together, so they look like stars coming and going. In the middle of every blink all the dots are at full strength for a moment, and that is when the scanner reads the pattern. Then every dot is gone before the next pattern starts. The cloud keeps turning all the while. It slows as the dots reach full strength, so that it is on the pattern's own step when the scanner reads, and makes up the distance while they fade. One pattern per blink is far slower than the normal 3 to 15 a second, so this suits short messages. The stand-in dots can blink with the data dots, or each on its own: at its own pace and its own moment, so the stage keeps twinkling while the data dots are gone. You set how long a stand-in's own blink lasts and what share of that time it shows. Between blinks the data dots can be gone, or become decoration too. Then the data is shown early in the blink and briefly, and for the rest of it each data dot may twinkle once more in a colour of its own, like a stand-in dot. Those twinkles mean nothing, and the scanner ignores them because they never pass its checks.</li>
-      <li><strong>The User tab.</strong> This is the view for the person receiving. The camera opens. When it finds the four anchors, the camera picture fades away and leaves an aiming cross and four marks that follow the anchors. Squares spread across the screen fill in as the message arrives. Then the text or picture fades in. It uses the same scanner as the Scan tab, without the readings.</li>
+      <li><strong>The User tab.</strong> This is the view for the person receiving. The camera opens. When it finds the four anchors, the camera picture fades away and leaves an aiming frame: the edge of the stage, a bracket at each corner and a cross in the middle. The frame is drawn through the same perspective map the scanner uses, so it tilts and leans exactly as the pattern does in the camera. Each time a pattern is read, about one in five of the dots the camera caught is drawn where it saw it, in the colour it saw, much larger than life. They jump out and fade. This part is for show. Squares spread across the screen fill in as the message arrives. Then the text or picture fades in. It uses the same scanner as the Scan tab, without the readings.</li>
       <li><strong>Anchor styles.</strong> The anchors can be dressed as a star, a flower or a ring with two moons, and their rings can take a colour from the dots. Every style keeps the three things the scanner looks for: a bright closed ring, a dark gap inside it, and a filled dot in the middle. Whatever is added is the same on opposite sides, so the middle of the shape stays exactly on the anchor's spot.</li>
       <li><strong>Softness and size.</strong> Decoration only.</li>
     </ul>
@@ -2625,6 +2625,7 @@ details.settings .field{margin-top:12px}
       s.kind = KIND_NAME[r.kinds[0]]; s.level = LEVEL_NAME[r.level]; if (r.averaged) s.avg++;
       if (scan.receiver.done && !s.tDone) s.tDone = now;
       if (scan.receiver.done && !scan.shown) showResult();
+      if (current === 'user') userCatch(r, rgba, W, H, now);
     } else if (r.quad && !r.packets.length) s.unclear++;
     return r;
   }
@@ -2906,7 +2907,7 @@ details.settings .field{margin-top:12px}
   //   2. then the picture fades away and leaves an aiming cross, with four marks that follow the anchors
   //   3. squares spread over the screen fill in as the message arrives
   //   4. the text or picture fades in
-  var user = { view: $('userView'), ctx: $('userView').getContext('2d'), cam: 1, aim: 0, lastQuad: -1e9, last: 0, key: '', count: 0, order: [], lit: 0, done: false, pts: null, tAim: 0, tGrid: 0, tLit: 0, demo: false };
+  var user = { view: $('userView'), ctx: $('userView').getContext('2d'), cam: 1, aim: 0, lastQuad: -1e9, last: 0, key: '', count: 0, order: [], lit: 0, done: false, pts: null, tAim: 0, tGrid: 0, tLit: 0, demo: false, bursts: [], tCatch: -1e9, h: null };
   function userShowStart(text, canCam) { $('ustartText').textContent = text; $('uCam').hidden = !canCam; $('ustart').hidden = false; $('ustatus').textContent = ''; }
   function userBlocked() {
     userShowStart(standalone ? 'The camera could not be opened. Allow camera access for this page and try again.' : 'The camera is blocked while this page is shown inside another page. Open it in its own tab to use your camera.', standalone);
@@ -2915,7 +2916,7 @@ details.settings .field{margin-top:12px}
   function userReset() {
     scan.receiver.reset(); scan.session = ''; scan.note = ''; scan.mapKey = ''; resetStats(); clearResult();
     scan.scanner.lock = null; scan.scanner.misses = 0; scan.scanner.acc = null;
-    user.cam = 1; user.aim = 0; user.lastQuad = -1e9; user.key = ''; user.count = 0; user.lit = 0; user.done = false; user.pts = null; user.tAim = 0; user.tGrid = 0; user.tLit = 0;
+    user.cam = 1; user.aim = 0; user.lastQuad = -1e9; user.key = ''; user.count = 0; user.lit = 0; user.done = false; user.pts = null; user.tAim = 0; user.tGrid = 0; user.tLit = 0; user.bursts = []; user.tCatch = -1e9; user.h = null;
     $('ugrid').textContent = ''; $('ugrid').classList.remove('gone'); $('ugrid').setAttribute('aria-valuenow', 0);
     $('uresult').classList.remove('show'); $('uresult').hidden = true; note($('uNote'), '');
   }
@@ -2969,6 +2970,40 @@ details.settings .field{margin-top:12px}
     requestAnimationFrame(function () { requestAnimationFrame(function () { $('uresult').classList.add('show'); }); });
     if (scan.source === 'live') stopSource(); // the camera is no longer needed
   }
+  // Each time the scanner reads a pattern, the view shows some of what it caught: about one dot in five, drawn much
+  // larger than life with a soft glow, in the place and the colour the camera saw it. This is for show, so it does
+  // not need every dot, and a different fifth is taken each time. They are painted once into a small picture,
+  // a "burst", which userRender then draws jumping out and fading. One picture per burst keeps this cheap on a phone.
+  // A dot is looked for a little way round its spot, because when position carries data the dot sits to one side.
+  function userCatch(r, rgba, W, H, now) {
+    if (!r.points || now - user.tCatch < 260) return; // no more than four bursts a second
+    var n = F.DOTS, reach = Math.max(1, Math.round(F.POS_SHIFT * r.scale) + 1), size = Math.max(5, F.POS_DOT_R * r.scale * 4.2), i, dx, dy;
+    user.turn = ((user.turn || 0) + 1) % 5;
+    var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9, found = [];
+    for (i = user.turn; i < n; i += 5) {
+      var px = Math.round(r.points.x[i]), py = Math.round(r.points.y[i]), best = 0, bx = px, by = py, bo = 0;
+      if (px < reach || py < reach || px >= W - reach || py >= H - reach) continue;
+      for (dy = -reach; dy <= reach; dy++) for (dx = -reach; dx <= reach; dx++) {
+        var o = ((py + dy) * W + px + dx) * 4, v = Math.max(rgba[o], rgba[o + 1], rgba[o + 2]);
+        if (v > best) { best = v; bx = px + dx; by = py + dy; bo = o; }
+      }
+      if (best < 70) continue; // an unlit dot: nothing to show
+      var k = 255 / best; // shown at full brightness, in the hue the camera saw
+      found.push(bx, by, Math.min(255, Math.round(rgba[bo] * k)), Math.min(255, Math.round(rgba[bo + 1] * k)), Math.min(255, Math.round(rgba[bo + 2] * k)));
+      if (bx < x0) x0 = bx; if (bx > x1) x1 = bx; if (by < y0) y0 = by; if (by > y1) y1 = by;
+    }
+    if (!found.length) return;
+    var pad = Math.ceil(size * 1.9) + 2, cv = document.createElement('canvas'), g;
+    x0 -= pad; y0 -= pad; cv.width = Math.max(1, Math.ceil(x1 - x0 + pad)); cv.height = Math.max(1, Math.ceil(y1 - y0 + pad)); g = cv.getContext('2d');
+    for (i = 0; i < found.length; i += 5) { // a wide soft glow, then the dot itself
+      var rgb = found[i + 2] + ',' + found[i + 3] + ',' + found[i + 4], gx = found[i] - x0, gy = found[i + 1] - y0;
+      g.fillStyle = 'rgba(' + rgb + ',0.22)'; g.beginPath(); g.arc(gx, gy, size * 1.9, 0, TAU); g.fill();
+      g.fillStyle = 'rgb(' + rgb + ')'; g.beginPath(); g.arc(gx, gy, size * 0.75, 0, TAU); g.fill();
+    }
+    user.tCatch = now;
+    user.bursts.push({ t: now, canvas: cv, x: x0, y: y0 });
+    if (user.bursts.length > 4) user.bursts.shift();
+  }
   // Draws the User view. Called for every animation frame while the tab is open, so the fades are smooth.
   function userRender(now) {
     var cv = user.view, ctx = user.ctx, cw = cv.clientWidth, ch = cv.clientHeight, dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -2990,29 +3025,70 @@ details.settings .field{margin-top:12px}
     // The camera picture fills the stage, cropped at the sides or at the top and bottom as needed.
     var sc = live ? Math.max(W / view.width, H / view.height) : 1, ox = live ? (W - view.width * sc) / 2 : 0, oy = live ? (H - view.height * sc) / 2 : 0;
     if (live && user.cam > 0.01 && !user.done) { ctx.globalAlpha = user.cam; ctx.drawImage(view, ox, oy, view.width * sc, view.height * sc); ctx.globalAlpha = 1; }
-    if (user.aim > 0.01) {
-      var a = user.aim, cx = W / 2, cy = H / 2, u = Math.min(W, H), q;
-      // Four marks follow the anchors, gliding rather than jumping.
-      if (r && r.quad) {
-        if (!user.pts) user.pts = r.quad.map(function (p) { return { x: ox + p.x * sc, y: oy + p.y * sc }; });
-        for (i = 0; i < 4; i++) { user.pts[i].x += (ox + r.quad[i].x * sc - user.pts[i].x) * Math.min(1, ease * 2.2); user.pts[i].y += (oy + r.quad[i].y * sc - user.pts[i].y) * Math.min(1, ease * 2.2); }
-      }
-      if (user.pts) {
-        var mx = 0, my = 0;
-        for (i = 0; i < 4; i++) { mx += user.pts[i].x / 4; my += user.pts[i].y / 4; }
-        ctx.strokeStyle = 'rgba(255,210,63,' + (0.9 * a).toFixed(3) + ')'; ctx.lineWidth = Math.max(2, u / 260); ctx.lineCap = 'round';
-        for (i = 0; i < 4; i++) { // a corner bracket at each anchor, opening toward the middle of the pattern
-          var p = user.pts[i], dx = mx - p.x > 0 ? 1 : -1, dy = my - p.y > 0 ? 1 : -1, arm = u * 0.05;
-          ctx.beginPath(); ctx.moveTo(p.x + dx * arm, p.y); ctx.lineTo(p.x, p.y); ctx.lineTo(p.x, p.y + dy * arm); ctx.stroke();
+    // The four anchors as the camera sees them, gliding rather than jumping. Each new point is matched to the nearest
+    // old one first, because the scanner does not always list the anchors in the same order.
+    if (r && r.quad) {
+      var fresh = r.quad.map(function (p) { return { x: ox + p.x * sc, y: oy + p.y * sc }; });
+      if (!user.pts) user.pts = fresh;
+      else {
+        var used = [false, false, false, false], glide = Math.min(1, ease * 2.2);
+        for (i = 0; i < 4; i++) {
+          var bestJ = -1, bestD = 1e18;
+          for (var j2 = 0; j2 < 4; j2++) { if (used[j2]) continue; var ddx = fresh[j2].x - user.pts[i].x, ddy = fresh[j2].y - user.pts[i].y, d2 = ddx * ddx + ddy * ddy; if (d2 < bestD) { bestD = d2; bestJ = j2; } }
+          used[bestJ] = true;
+          user.pts[i].x += (fresh[bestJ].x - user.pts[i].x) * glide; user.pts[i].y += (fresh[bestJ].y - user.pts[i].y) * glide;
         }
-        // a small ring on the middle of the pattern: bring it onto the cross
-        ctx.strokeStyle = 'rgba(255,210,63,' + (0.55 * a).toFixed(3) + ')'; ctx.beginPath(); ctx.arc(mx, my, u * 0.018, 0, TAU); ctx.stroke();
       }
-      // The aiming cross in the middle of the screen: four short lines with a gap between them.
-      ctx.strokeStyle = 'rgba(255,255,255,' + (0.85 * a).toFixed(3) + ')'; ctx.lineWidth = Math.max(1.5, u / 360);
-      var g0 = u * 0.035, g1 = u * 0.1;
-      for (q = 0; q < 4; q++) { var ax = q === 0 ? 1 : q === 2 ? -1 : 0, ay = q === 1 ? 1 : q === 3 ? -1 : 0; ctx.beginPath(); ctx.moveTo(cx + ax * g0, cy + ay * g0); ctx.lineTo(cx + ax * g1, cy + ay * g1); ctx.stroke(); }
-      ctx.fillStyle = 'rgba(255,255,255,' + (0.85 * a).toFixed(3) + ')'; ctx.beginPath(); ctx.arc(cx, cy, Math.max(1.5, u / 300), 0, TAU); ctx.fill();
+    }
+    // From the four anchors, the map from the pattern's own flat square to the screen. Everything in the aiming
+    // frame is drawn through it, so the frame tilts and leans exactly as the pattern does in the camera.
+    var hm = null, pt = [0, 0];
+    if (user.pts) {
+      // Put the corners in order round the middle, so they pair up with the pattern's corners.
+      var mx0 = 0, my0 = 0; for (i = 0; i < 4; i++) { mx0 += user.pts[i].x / 4; my0 += user.pts[i].y / 4; }
+      var ring = user.pts.slice().sort(function (p1, p2) { return Math.atan2(p1.y - my0, p1.x - mx0) - Math.atan2(p2.y - my0, p2.x - mx0); });
+      hm = P.homography(P.ANCHORS, ring.map(function (p) { return [p.x, p.y]; }));
+    }
+    function at(x, y) { P.project(hm, x, y, pt); return pt; }
+    function line(x0, y0, x1, y1) { var p0 = at(x0, y0), sx = p0[0], sy = p0[1], p1 = at(x1, y1); ctx.moveTo(sx, sy); ctx.lineTo(p1[0], p1[1]); }
+    if (user.aim > 0.01) {
+      var a = user.aim, cx = W / 2, cy = H / 2, u = Math.min(W, H), q, flash = Math.max(0, 1 - (now - user.tCatch) / 260); // the frame brightens for a moment on each catch
+      if (hm) {
+        var E = F.STAGE, arm = 0.34;
+        ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        // the edge of the stage, faint
+        ctx.strokeStyle = 'rgba(255,210,63,' + ((0.16 + 0.2 * flash) * a).toFixed(3) + ')'; ctx.lineWidth = Math.max(1, u / 520);
+        ctx.beginPath(); line(-E, -E, E, -E); line(E, -E, E, E); line(E, E, -E, E); line(-E, E, -E, -E); ctx.stroke();
+        // a bracket at each corner of the stage
+        ctx.strokeStyle = 'rgba(255,210,63,' + (Math.min(1, 0.85 + 0.15 * flash) * a).toFixed(3) + ')'; ctx.lineWidth = Math.max(2, u / 240) * (1 + 0.5 * flash);
+        ctx.beginPath();
+        for (q = 0; q < 4; q++) { var gx = q === 0 || q === 3 ? -1 : 1, gy = q < 2 ? -1 : 1; line(gx * (E - arm), gy * E, gx * E, gy * E); line(gx * E, gy * E, gx * E, gy * (E - arm)); }
+        ctx.stroke();
+        // the cross, lying on the pattern: four short lines with a gap between them, and a point in the middle
+        ctx.strokeStyle = 'rgba(255,255,255,' + (0.9 * a).toFixed(3) + ')'; ctx.lineWidth = Math.max(1.5, u / 340);
+        ctx.beginPath(); line(0.1, 0, 0.36, 0); line(-0.1, 0, -0.36, 0); line(0, 0.1, 0, 0.36); line(0, -0.1, 0, -0.36); ctx.stroke();
+        var mid = at(0, 0); ctx.fillStyle = 'rgba(255,255,255,' + (0.9 * a).toFixed(3) + ')'; ctx.beginPath(); ctx.arc(mid[0], mid[1], Math.max(1.5, u / 300), 0, TAU); ctx.fill();
+      }
+      // A thin ring in the middle of the screen: bring the cross into it.
+      ctx.strokeStyle = 'rgba(255,255,255,' + (0.38 * a).toFixed(3) + ')'; ctx.lineWidth = Math.max(1, u / 520);
+      ctx.beginPath(); ctx.arc(cx, cy, u * 0.045, 0, TAU); ctx.stroke();
+    }
+    // What the camera caught: each burst of dots jumps out from the middle of the pattern, growing, and fades.
+    if (user.bursts.length && !user.done) {
+      var keep = [], cxp = W / 2, cyp = H / 2, life = reduceMotion ? 300 : 850;
+      if (hm) { var c0 = at(0, 0); cxp = c0[0]; cyp = c0[1]; }
+      ctx.globalCompositeOperation = 'lighter';
+      for (var bi = 0; bi < user.bursts.length; bi++) {
+        var B = user.bursts[bi], age = (now - B.t) / life;
+        if (age >= 1) continue;
+        keep.push(B);
+        var grow = reduceMotion ? 1 : 1 + 0.5 * (1 - (1 - age) * (1 - age)); // quick at first, then easing off
+        ctx.globalAlpha = 0.9 * Math.pow(1 - age, 1.4);
+        ctx.setTransform(grow, 0, 0, grow, cxp * (1 - grow), cyp * (1 - grow));
+        ctx.drawImage(B.canvas, ox + B.x * sc, oy + B.y * sc, B.canvas.width * sc, B.canvas.height * sc);
+      }
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+      user.bursts = keep;
     }
     if (user.done || !scan.source) return;
     // The squares appear once the cross is showing. Then they light one after another, never faster than the eye
