@@ -204,9 +204,14 @@ input[type="color"]{width:56px;height:46px;padding:2px;border:1px solid var(--li
         <p class="hint">Pick any 4 colours. Each is made as bright as it can go. The scanner learns them from the middle of the 4 corner rings, so no setting is needed on the scanning side.</p>
         <p class="error" id="colourWarn" hidden></p>
       </div>
-      <div class="field">
+      <div class="field" id="speedBox">
         <label for="speed">Speed: <span id="speedVal">8</span> patterns a second</label>
         <input type="range" id="speed" min="3" max="15" step="1" value="8">
+      </div>
+      <label class="check"><input type="checkbox" id="blink"> Blinking dots. Each pattern fades in and right out again, like stars. Much slower, so best for short messages.</label>
+      <div class="field" id="blinkLenBox" hidden>
+        <label for="blinkLen">One blink lasts: <span id="blinkLenVal">2.0</span> seconds</label>
+        <input type="range" id="blinkLen" min="8" max="40" step="1" value="20">
       </div>
       <div class="field" id="paletteBox">
         <span class="label">Colours</span>
@@ -401,6 +406,7 @@ details.settings .field{margin-top:12px}
       <li><strong>Full screen.</strong> The stage grows to the shape of the screen. The square with the four anchors stays in the middle, and the dust and stand-in dots carry on to every edge. Tap the screen to bring back the Close button.</li>
       <li><strong>Turbulence.</strong> A slow swirl that stirs the dust. The data dots barely move.</li>
       <li><strong>4 ring anchors</strong> in the corners. The scanner uses them to find the pattern and to undo camera tilt. When colour is on, the middle of each ring shows one of the 4 data colours.</li>
+      <li><strong>Blinking dots.</strong> Each pattern fades in, is held, and fades right out before the next one. The dots do not all start together, so they look like stars coming and going. In the middle of every blink all the dots are at full strength for a moment, and that is when the scanner reads the pattern. Then every dot is gone before the next pattern starts. One pattern per blink is far slower than the normal 3 to 15 a second, so this suits short messages.</li>
       <li><strong>Anchor styles.</strong> The anchors can be dressed as a star, a flower or a ring with two moons, and their rings can take a colour from the dots. Every style keeps the three things the scanner looks for: a bright closed ring, a dark gap inside it, and a filled dot in the middle. Whatever is added is the same on opposite sides, so the middle of the shape stays exactly on the anchor's spot.</li>
       <li><strong>Softness and size.</strong> Decoration only.</li>
     </ul>

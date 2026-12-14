@@ -25,7 +25,7 @@
   var make = {
     mode: 'text', sender: null, fps: 8, palette: 'pollen', hold: false,
     position: true, colourOn: true, level: 1, prevDir: null, curDir: null, pos: true, colours: [[255, 90, 95], [255, 210, 63], [69, 255, 182], [77, 168, 255]],
-    t0: 0, idx: -1, prev: null, cur: null, mix: 1, step: 0.5, turb: reduceMotion ? 0 : 0.6, soft: 0.6, size: 1, dust: 1, dustGlow: 0.6, fade: 0.35, dustStyle: 'ink', dustWord: 'pollen', fill: true, fillAmt: 1, fillFall: 2, fillDim: 0, fillShrink: 0, anchorStyle: 'plain', anchorTint: false, time: 0, seqNow: 0,
+    t0: 0, idx: -1, prev: null, cur: null, mix: 1, step: 0.5, turb: reduceMotion ? 0 : 0.6, soft: 0.6, size: 1, dust: 1, dustGlow: 0.6, fade: 0.35, dustStyle: 'ink', dustWord: 'pollen', fill: true, fillAmt: 1, fillFall: 2, fillDim: 0, fillShrink: 0, anchorStyle: 'plain', anchorTint: false, blink: false, blinkLen: 2, blinkPhase: -1, time: 0, seqNow: 0,
     imgSource: null, imgFile: null, imgBytes: null, imgType: 2, large: false
   };
   var pcanvas = $('pattern'), pctx = pcanvas.getContext('2d');
@@ -453,6 +453,7 @@
       var show = Math.min((Math.sqrt(nearD) - 0.062) / 0.02, (Math.sqrt(nearS) - 0.046) / 0.016);
       if (show <= 0.03) continue;
       if (show > 1) show = 1;
+      var brs = st.blinkPhase != null && st.blinkPhase >= 0 ? breathAt(st.blinkPhase, lateOf(i + 4099)) : 1; // stand-ins blink with the data dots
       // Past the cloud's edge a stand-in can also grow dimmer and smaller with distance, each by its own setting.
       // Dimming follows 1 / distance^p like the thinning (p = 2 is how light fades). Shrinking with p = 1 is how
       // things look to the eye: twice as far, half the size.
@@ -462,6 +463,8 @@
         if (dimP > 0) show *= Math.max(0.05, Math.pow(far, -dimP / 2));
       }
       if (nd < zX.length) { zX[nd] = x; zY[nd] = y; g = cx * zH + cy; zNext[nd] = zHead[g]; zHead[g] = nd; nd++; }
+      if (brs <= 0.004) continue;
+      show *= brs; small *= 0.55 + 0.45 * brs;
       var pk = S3.pk[i], qk = S3.ck[i], d0 = S3.pd[i], d1 = S3.cd[i];
       if (d0 || d1) {
         var sx0 = d0 ? D[d0 - 1][0] : 0, sy0 = d0 ? D[d0 - 1][1] : 0, sx1 = d1 ? D[d1 - 1][0] : 0, sy1 = d1 ? D[d1 - 1][1] : 0;
@@ -478,6 +481,17 @@
     }
     ctx.globalAlpha = 1;
   }
+  // How bright one dot is at a point in the blink (0 gone, 1 full). `phase` runs 0 to 1 through the blink, and `late`
+  // (0 to 0.22) is how long this dot waits before it starts, so the dots do not all come and go together.
+  // Each dot rises, holds and falls within 0.62 of the blink. So from 0.36 to 0.48 every dot is at full strength,
+  // which is when the scanner can read the pattern, and from 0.84 on every dot is gone.
+  function breathAt(phase, late) {
+    var t = phase - late, s2;
+    if (t <= 0 || t >= 0.62) return 0;
+    s2 = t < 0.14 ? t / 0.14 : t > 0.48 ? (0.62 - t) / 0.14 : 1;
+    return s2 * s2 * (3 - 2 * s2);
+  }
+  function lateOf(i) { return ((i * 0.6180339887) % 1) * 0.22; } // a fixed wait for dot i
   // Draws one frame of the pattern. S is the size of the square in pixels. W and H are the canvas size when it is not
   // a square (full screen): the square sits in the middle and the art carries on round it.
   // st.step is how far the cloud has tumbled. st.prev and st.cur say what each particle is:
@@ -546,8 +560,9 @@
       }
       ctx.fill();
     }
-    // Unlit data dots: a small speck, always the same strength.
-    ctx.fillStyle = 'rgba(255,255,255,0.32)';
+    var bp = st.blinkPhase, blinkOn = bp != null && bp >= 0;
+    // Unlit data dots: a small speck, always the same strength (when blinking, it comes and goes with the rest).
+    ctx.fillStyle = 'rgba(255,255,255,' + (0.32 * (blinkOn ? breathAt(bp, 0.11) : 1)).toFixed(3) + ')';
     ctx.beginPath();
     for (i = 0; i < NS; i++) {
       if (cur[i] !== 1 && cur[i] !== 2) continue;
@@ -560,8 +575,10 @@
     for (i = 0; i < NS; i++) {
       var lv = LV[i];
       if (lv <= 0.01) continue;
-      r = r0 * (0.3 + 0.7 * lv) * P.sizeAt(Z[i]) * PU[i] * HALO;
-      var al = lv >= 1 ? 1 : 0.3 + 0.7 * lv;
+      var br = blinkOn ? breathAt(bp, lateOf(i)) : 1; // a blinking dot swells a little as it brightens
+      if (br <= 0.004) continue;
+      r = r0 * (0.3 + 0.7 * lv) * P.sizeAt(Z[i]) * PU[i] * HALO * (0.55 + 0.45 * br);
+      var al = (lv >= 1 ? 1 : 0.3 + 0.7 * lv) * br;
       if (!cols) { ctx.globalAlpha = al; ctx.drawImage(sp.balls[BK[i]], DX[i] - r, DY[i] - r, r * 2, r * 2); continue; }
       // Colour mode: a data dot shows its colour. When it changes colour, the old one fades out as the new one fades in.
       var pk = prev[i], qk = cur[i], spare = csp[bucketOf[i] & 3];
@@ -627,8 +644,12 @@
     ctx.fillStyle = core; ctx.beginPath(); ctx.arc(u, v, F.A_CORE * U, 0, TAU); ctx.fill();
   }
   function isStatic() { return make.sender && make.sender.blocks === 1 && make.hold; }
+  // Blinking: every pattern fades in, is held, and fades right out before the next one, like stars that come and go.
+  // One blink lasts make.blinkLen seconds, so this is far slower than the normal way. It suits short messages.
+  function blinking() { return make.blink && !isStatic(); }
+  function framePeriod() { return blinking() ? make.blinkLen * 1000 : 1000 / make.fps; } // milliseconds for one pattern
   function advance(now) {
-    var stat = isStatic(), period = 1000 / make.fps, t = now - make.t0;
+    var stat = isStatic(), blink = blinking(), period = framePeriod(), t = now - make.t0;
     var idx = stat ? 0 : Math.max(0, Math.floor(t / period)) % 8388608;
     if (idx !== make.idx || !make.cur) {
       var frame = make.sender.frame(idx), st = P.cloudStates(frame, idx);
@@ -636,9 +657,11 @@
       make.prev = make.cur || st.kind; make.cur = st.kind; make.prevDir = make.curDir || st.dir; make.curDir = st.dir; make.idx = idx; make.seqNow = idx;
       $('frameInfo').textContent = stat ? 'one pattern, no changes' : 'frame ' + idx;
     }
-    make.mix = stat || reduceMotion ? 1 : Math.min(1, (t - idx * period) / (period * Math.max(0.05, make.fade)));
-    // The cloud tumbles one step for each frame, smoothly.
-    make.step = stat ? 0.5 : (idx % F.STEPS) + (t - idx * period) / period;
+    make.mix = stat || blink || reduceMotion ? 1 : Math.min(1, (t - idx * period) / (period * Math.max(0.05, make.fade)));
+    // The cloud tumbles one step for each frame, smoothly. When blinking it holds still while the dots are showing,
+    // and takes its step in the dark between two blinks, where it cannot be seen.
+    make.step = stat ? 0.5 : (idx % F.STEPS) + (blink ? 0.5 : (t - idx * period) / period);
+    make.blinkPhase = blink ? (t - idx * period) / period : -1; // how far through the blink, 0 to 1
     make.time = now;
   }
   function sizePattern() {
@@ -658,9 +681,9 @@
     var K = s.blocks, stat = isStatic();
     $('factSize').textContent = fmtBytes(s.len);
     $('factBlocks').textContent = K;
-    var secs = (K * 1.05 / s.specs.length + s.groups) / make.fps;
-    $('repairNote').textContent = s.block + ' message bytes in each packet, ' + s.specs[0].NSYM + ' repair bytes. About ' + Math.round(frameBytes() * make.fps) + ' bytes a second at this speed.';
-    $('factTime').textContent = K === 1 ? 'one frame' : fmtTime(secs);
+    var rate = 1000 / framePeriod(), secs = (K * 1.05 / s.specs.length + s.groups) / rate;
+    $('repairNote').textContent = s.block + ' message bytes in each packet, ' + s.specs[0].NSYM + ' repair bytes. About ' + Math.round(frameBytes() * rate) + ' bytes a second at this speed.';
+    $('factTime').textContent = K === 1 ? (blinking() ? 'one blink' : 'one frame') : fmtTime(secs);
     note($('longNote'), K > 1 && secs > 120 ? 'This is a long transfer. The scanner must watch the pattern for the whole time. Raise the speed or pick a smaller size to shorten it.' : '');
     $('holdRow').hidden = K !== 1;
     setPill($('modePill'), stat ? 'Static' : 'Animated', stat ? 'good' : 'busy');
@@ -758,7 +781,7 @@
       showPicture(f.bytes, f.type, 'Sent untouched: ' + sw + ' by ' + sh + ' pixels, ' + (f.type.replace('image/', '').toUpperCase() || 'file') + ', ' + fmtBytes(f.bytes.length) + '. The receiver gets the exact file.');
       return;
     }
-    var budget = plan === 'tiny' ? 0 : Math.max(600, Math.floor(+plan * make.fps * frameBytes() / 1.06) - 80);
+    var budget = plan === 'tiny' ? 0 : Math.max(600, Math.floor(+plan * (1000 / framePeriod()) * frameBytes() / 1.06) - 80);
     $('imgNote').textContent = 'Fitting the picture to the time.';
     fitPicture(src, sw, sh, budget, token).then(function (r) {
       if (!r || token !== fitToken) return null;
@@ -802,8 +825,13 @@
   });
   $('speed').addEventListener('input', function () {
     make.fps = +this.value; $('speedVal').textContent = this.value;
-    make.t0 = performance.now() - Math.max(0, make.idx) * (1000 / make.fps); updateFacts(); refitSoon();
+    make.t0 = performance.now() - Math.max(0, make.idx) * framePeriod(); updateFacts(); refitSoon();
   });
+  function showBlink() { $('blink').checked = make.blink; $('blinkLen').value = Math.round(make.blinkLen * 10); $('blinkLenVal').textContent = make.blinkLen.toFixed(1); $('blinkLenBox').hidden = !make.blink; $('speedBox').hidden = make.blink; }
+  function blinkChanged() { make.cur = null; make.curDir = null; make.idx = -1; make.t0 = performance.now(); showBlink(); updateFacts(); refitSoon(); }
+  $('blink').addEventListener('change', function () { make.blink = this.checked; blinkChanged(); });
+  $('blinkLen').addEventListener('input', function () { make.blinkLen = +this.value / 10; blinkChanged(); });
+  showBlink();
   Array.prototype.forEach.call(document.querySelectorAll('.swatch[data-pal]'), function (b) {
     b.addEventListener('click', function () {
       make.palette = b.getAttribute('data-pal');
