@@ -217,7 +217,7 @@ input[type="color"]{width:56px;height:46px;padding:2px;border:1px solid var(--li
         <select id="dustStyle">
           <option value="ink">Ink: dust runs in curling streams that circle the cloud</option>
           <option value="sketch">Sketch: dust draws a word or the picture, then bursts into ink</option>
-          <option value="stardust">Stardust: the Milky Way from inside, a quiet band of stars</option>
+          <option value="stardust">Stardust: fine dust stirred by turbulence, with loose clusters drifting through</option>
         </select>
       </div>
       <label class="check"><input type="checkbox" id="fillStage" checked> Fill the whole stage with stand-in dots, so the data dots blend in</label>
@@ -379,7 +379,7 @@ details.settings .field{margin-top:12px}
       <li><strong>Colour.</strong> Each data dot is one of 4 colours. That is another 2 bits a dot.</li>
       <li><strong>Brightness.</strong> With position and colour both off, a data dot is simply lit or unlit. That is 1 bit a dot.</li>
       <li><strong>Dust.</strong> Everything else is dust. It carries no data, so it is free to be art. It is kept faint and fine so it cannot be mistaken for data. A few spare particles that sit clear of the data dots light up at random.</li>
-      <li><strong>Dust styles.</strong> Ink runs the dust along curling streams with trails. The streams circle the cloud, as if it were stirring them. Sketch gathers the dust to draw a word or the picture, then lets it burst apart and flow away. Stardust is the Milky Way as it looks from inside it: a quiet band of fine stars across the stage, a little wider and warmer in the middle, with a dark lane along it and faint colour. The glow is painted once and kept low, so it stays a backdrop. The sky rocks slowly in time with the cloud.</li>
+      <li><strong>Dust styles.</strong> Ink runs the dust along curling streams with trails. The streams circle the cloud, as if it were stirring them. Sketch gathers the dust to draw a word or the picture, then lets it burst apart and flow away. Stardust starts from plain dust: fine specks ride the tumbling cloud and are stirred by the turbulence, and a thin field of the same specks covers the rest of the stage. Through it drift loose clusters of dust, each with a faint breath of colour. They are the arms of a spinning galaxy whose middle is off the stage, so you only see clusters sweep across.</li>
       <li><strong>Stand-in dots.</strong> The cloud does not stop at the data. A wide shell of extra dots surrounds it and turns with the same tumble, so the whole stage is one cloud turning in space. The shell thins out with distance, and you choose how fast. On screen the number of dots falls as 1 / distance<sup>p</sup>. The slider sets p from 0 (even) to 4. In the middle p is 2, which is how light fades: at twice the distance the dots are four times sparser. Close to the data they are always about as dense as the data. Two more sliders make the far dots dimmer and smaller in the same way. Both start switched off. These outer dots look like data dots and change with every frame, but they mean nothing. The scanner never looks at them, because it only reads the spots it has worked out for this step.</li>
       <li><strong>Full screen.</strong> The stage grows to the shape of the screen. The square with the four anchors stays in the middle, and the dust and stand-in dots carry on to every edge. Tap the screen to bring back the Close button.</li>
       <li><strong>Turbulence.</strong> A slow swirl that stirs the dust. The data dots barely move.</li>
@@ -1536,9 +1536,9 @@ details.settings .field{margin-top:12px}
   //   ink:      dust runs along curling currents and leaves fading trails, over soft clouds of colour.
   //             The currents circle the cloud, as if it were stirring them.
   //   sketch:   dust gathers to draw a word or the picture, holds it, then bursts apart and flows away as ink
-  //   stardust: the Milky Way as it looks from inside it: a quiet band of fine stars across the stage, a little
-  //             wider and warmer in the middle, with a dark lane along it and faint colour. The sky rocks slowly
-  //             with the cloud.
+  //   stardust: fine dust rides the tumbling cloud and is stirred by the turbulence, and a thin field of the same
+  //             dust covers the rest of the stage. Through it drift loose clusters of dust, each with a breath of
+  //             colour: the arms of a spinning galaxy whose middle is off the stage.
   var ND = 20000, TINTS = 6, EDGE = F.STAGE; // dust fills the whole stage, out to its edge
   // The stage is a square by default. Shown full screen it is as wide and as tall as the screen, and the art fills all of it.
   // EX and EY: how far the stage reaches from the middle, in pattern units. OX, OY: where the square starts on the canvas.
@@ -1680,15 +1680,32 @@ details.settings .field{margin-top:12px}
       return;
     }
     // stardust
-    // The view is from inside the galaxy, so it is a band across the sky, not a spiral. The whole sky, band and stars
-    // together, rocks slowly about the middle in time with the cloud, as if the viewer were turning gently.
-    var G = starField(), tm = P.tumble(st.step), rock = -Math.atan2(EY, EX) + (reduceMotion ? 0 : 0.3 * Math.sin(tm[0]) + 0.3 * tm[2]); // corner to corner, give or take
-    var u1 = Math.cos(rock), v1 = Math.sin(rock), u2 = -v1, v2 = u1; // where the sky's two axes land on screen
-    // The glow is painted once into a picture (bandTexture) and laid down turned, with one drawImage.
-    var tex = bandTexture(G.RD, !!(st === make ? make.active : st.colours));
+    // First the plain dust. Inside the cloud it is the cloud's own particles (drawn by drawPattern). Beyond the cloud,
+    // a thin field of the same small round specks covers the rest of the stage and sways with the turbulence.
+    var dot = (st.pos ? F.POS_DOT_R : F.DOT_R) * U * (st.size || 1) * 0.24; // the size of one speck, as in the cloud
+    ctx.fillStyle = 'rgba(255,255,255,' + (0.5 * glow).toFixed(3) + ')';
+    ctx.beginPath();
+    for (i = 0; i < NA; i += 2) {
+      if (i % 100 >= dustN) continue;
+      u = (dust.rnd[i * 3] * 2 - 1) * EX; v = (dust.rnd[i * 3 + 1] * 2 - 1) * EY;
+      if (u * u + v * v < 1.2) continue; // the cloud's own dust is drawn there
+      streamAt(u, v, tt, out); u += 0.08 * T * out[0]; v += 0.08 * T * out[1];
+      if (nearAnchor(u, v)) continue;
+      var fr = dot * (0.8 + 0.3 * dust.rnd[i * 3 + 2]);
+      ctx.moveTo(c + U * u + fr, c + U * v); ctx.arc(c + U * u, c + U * v, fr, 0, TAU);
+    }
+    ctx.fill();
+    // Then the moving clusters. They are the arms of a spiral galaxy, tipped back a little, spinning at the cloud's
+    // rate. Its middle lies beyond the bottom left corner of the stage, so the stage never shows the core: only
+    // loose clusters of dust, which sweep across as the galaxy turns.
+    var G = starField(), tm = P.tumble(st.step), spin = reduceMotion ? 0.6 : tm[0], cs = Math.cos(spin), sn = Math.sin(spin), flat = G.flat;
+    var u1 = cs, v1 = -sn * flat, u2 = sn, v2 = cs * flat; // where the disc's two axes land on screen
+    // Each cluster has a faint breath of colour. They are painted once into a picture (clusterTexture), which is
+    // laid on the disc turned and tipped with one drawImage.
+    var tex = clusterTexture(G, !!(st === make ? make.active : st.colours));
     var k = U * tex.unit, ma = k * u1, mb = k * v1, mc = k * u2, md = k * v2, half = tex.size / 2;
-    ctx.setTransform(ma, mb, mc, md, OX + c - half * (ma + mc), OY + c - half * (mb + md));
-    ctx.globalAlpha = Math.min(1, 0.42 * glow); ctx.drawImage(tex.canvas, 0, 0); ctx.globalAlpha = 1; // kept quiet: it is a backdrop
+    ctx.setTransform(ma, mb, mc, md, OX + c + U * G.cx - half * (ma + mc), OY + c + U * G.cy - half * (mb + md));
+    ctx.globalAlpha = Math.min(1, 0.6 * glow); ctx.drawImage(tex.canvas, 0, 0); ctx.globalAlpha = 1; // kept quiet: it is a backdrop
     ctx.setTransform(1, 0, 0, 1, OX, OY);
     // The glow must not wash over the anchors: the scanner finds them by the dark gap inside each ring.
     for (b = 0; b < 4; b++) {
@@ -1696,20 +1713,22 @@ details.settings .field{margin-top:12px}
       ag.addColorStop(0, 'rgba(10,16,32,1)'); ag.addColorStop(1, 'rgba(10,16,32,0)');
       ctx.fillStyle = ag; ctx.fillRect(ax - ar, ay - ar, 2 * ar, 2 * ar);
     }
-    // The stars. All of them are the same kind of small round dot, whether they are in the band or scattered over
-    // the rest of the sky, so the dust reads as one thing from the middle to the edge. Each has its own size, and its brightness rises and
+    // The specks of the clusters: the same small round dot as the rest of the dust, stirred by the same turbulence.
+    // Most of the galaxy is off the stage, so only about one speck in seven is in view. Each has its own size, and its brightness rises and
     // falls slowly. They are sorted into five tints at five strengths: one path for each, filled once.
     var paths = [], twk = reduceMotion ? 0 : now * 0.0011, colData = !!(st === make ? make.active : st.colours), LV5 = [0.18, 0.32, 0.5, 0.7, 0.92];
     for (b = 0; b < 25; b++) paths.push(new Path2D());
     for (i = 0; i < NA; i++) {
       if (i % 100 >= dustN) continue;
       var a0 = dust.rnd[i * 3], a1 = dust.rnd[i * 3 + 1];
-      u = G.x[i] * u1 + G.z[i] * u2; v = G.x[i] * v1 + G.z[i] * v2;
-      if (Math.abs(u) > EX || Math.abs(v) > EY || nearAnchor(u, v)) continue;
+      u = G.cx + G.x[i] * u1 + G.z[i] * u2; v = G.cy + G.x[i] * v1 + G.z[i] * v2;
+      if (Math.abs(u) > EX || Math.abs(v) > EY) continue;
+      if (T > 0) { streamAt(u, v, tt, out); u += 0.08 * T * out[0]; v += 0.08 * T * out[1]; }
+      if (nearAnchor(u, v)) continue;
       // Among the data dots the dust is a little finer and fainter. The change is gradual, so no edge shows.
       var d2 = u * u + v * v, out2 = d2 < 1 ? 0 : d2 > 1.7 ? 1 : (d2 - 1) / 0.7;
       var bri = (0.35 + 0.65 * (0.5 + 0.5 * Math.sin(twk * (0.4 + a1) + a0 * 40))) * (0.72 + 0.28 * out2);
-      var rr = rs * G.size[i] * (0.85 + 0.15 * out2), px = c + U * u, py = c + U * v, pth = paths[(colData && d2 < 1.6 ? 4 : G.cls[i]) * 5 + Math.min(4, (bri * 5) | 0)];
+      var rr = dot * G.size[i] * (0.85 + 0.15 * out2), px = c + U * u, py = c + U * v, pth = paths[(colData && d2 < 1.6 ? 4 : G.cls[i]) * 5 + Math.min(4, (bri * 5) | 0)];
       pth.moveTo(px + rr, py); pth.arc(px, py, rr, 0, TAU);
     }
     for (b = 0; b < 25; b++) { ctx.fillStyle = starTint(st, (b / 5) | 0, LV5[b % 5] * glow, 0); ctx.fill(paths[b]); }
@@ -1724,23 +1743,27 @@ details.settings .field{margin-top:12px}
     if (wash && (st === make ? make.active : st.colours)) { var keep = 1 - 0.7 * wash, add = 178 * wash; k = [Math.round(k[0] * keep + add), Math.round(k[1] * keep + add), Math.round(k[2] * keep + add)]; }
     return 'rgba(' + k[0] + ',' + k[1] + ',' + k[2] + ',' + alpha.toFixed(3) + ')';
   }
-  // Paints the glow of the Milky Way as seen from inside it, once: a band along the picture's middle line. It is built
-  // from thousands of soft round blobs laid over each other, the way a painter builds up a glaze:
-  //   - a wide, very faint haze, and inside it a narrower band of light that swells and thins along its length
-  //   - the middle of the band is the middle of the galaxy: wider there, and warm instead of blue
-  //   - small knots of colour: mostly blue-white, some pink, a few teal
-  //   - a dark lane rubbed out along the band, wandering a little and forking here and there, which is what makes
-  //     the Milky Way look like the Milky Way
+  // ----- The stardust galaxy -----
+  // Three arms, each the same spiral turned a third of the way round. Along each arm sit 20 clusters of dust,
+  // spaced evenly by angle, so they are small and close together near the middle and large and far apart at the rim.
+  var ARMS = 3, CLUSTERS = 20, R_IN = 0.4;
+  function hash(n) { var x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); } // a fixed "random" number for n
+  // One cluster: where it is on the disc, how big, how long it is stretched along its arm, and its colour.
+  function clusterAt(arm, j, RD) {
+    var id = arm * 100 + j, t = (j + 0.15 + 0.7 * hash(id)) / CLUSTERS, r = R_IN * Math.pow(RD / R_IN, t);
+    var ang = arm * TAU / ARMS + 3 * Math.log(r / R_IN) + (hash(id + 0.31) - 0.5) * 0.3, pk = hash(id + 0.57);
+    return { x: r * Math.cos(ang), z: r * Math.sin(ang), ang: ang + 1.25, sig: (0.05 + 0.065 * Math.pow(r, 0.85)) * (0.8 + 0.5 * hash(id + 0.73)), stretch: 1.3 + 0.9 * hash(id + 0.91),
+      tint: pk < 0.52 ? 1 : pk < 0.78 ? 0 : pk < 0.92 ? 2 : 3, rich: 0.5 + 0.9 * hash(id + 0.13) };
+  }
+  // Paints the faint colour of every cluster, face on, once: a few soft blobs each, in the cluster's own tint.
   // `wash` makes a paler version for when colour carries data.
   var GTEX = {};
-  function bandTexture(RD, wash) {
-    var key = (wash ? 'w' : 'c') + RD.toFixed(1);
+  function clusterTexture(G, wash) {
+    var RD = G.RD, key = (wash ? 'w' : 'c') + RD.toFixed(1);
     if (GTEX[key]) return GTEX[key];
     if (Object.keys(GTEX).length > 3) GTEX = {};
-    var T = 768, cv = document.createElement('canvas'), g, s = T / (2 * RD), mid = T / 2, t, seed = 23;
+    var T = 1024, cv = document.createElement('canvas'), g, s = T / (2 * RD * 1.03), mid = T / 2, arm, j, q;
     cv.width = cv.height = T; g = cv.getContext('2d');
-    function rnd() { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; } // the same picture every time
-    function bell() { return (rnd() + rnd() + rnd()) / 1.5 - 1; } // mostly near 0, never beyond -1 or 1
     var sprites = STAR_RGB.map(function (k) {
       var sc = document.createElement('canvas'), sg2, gr;
       sc.width = sc.height = 64; sg2 = sc.getContext('2d'); gr = sg2.createRadialGradient(32, 32, 0, 32, 32, 32);
@@ -1750,51 +1773,37 @@ details.settings .field{margin-top:12px}
       sg2.fillStyle = gr; sg2.fillRect(0, 0, 64, 64);
       return sc;
     });
-    function blob(x, y, rad, tint, alpha) { if (alpha <= 0.002) return; g.globalAlpha = Math.min(1, alpha); g.drawImage(sprites[tint], mid + (x - rad) * s, mid + (y - rad) * s, 2 * rad * s, 2 * rad * s); }
-    var p1 = rnd() * 6.28, p2 = rnd() * 6.28, p3 = rnd() * 6.28, p4 = rnd() * 6.28;
-    function widthAt(x) { return 0.26 + 0.16 * Math.exp(-x * x / 1.2); }                      // the band is a little wider in the middle
-    function laneAt(x) { return 0.07 * Math.sin(1.7 * x + p3) + 0.04 * Math.sin(4.1 * x + p4); } // the lane wanders
-    for (t = 0; t <= 1; t += 1 / 1500) {
-      var x = (t * 2 - 1) * RD, wid = widthAt(x), mid2 = Math.exp(-x * x / 1.1), edge = Math.min(1, (1 - Math.abs(t * 2 - 1)) * 12);
-      // how full the band is here: it swells into star clouds and thins between them
-      var full = edge * Math.max(0.35, 0.72 + 0.28 * Math.sin(2.9 * x + p1) + 0.2 * Math.sin(7.3 * x + p2));
-      var warm = rnd() < mid2 * 0.85 ? 0 : 1;
-      blob(x, bell() * wid * 1.5, wid * 2.2, warm, 0.012 * full);                      // the wide haze
-      blob(x, bell() * wid * 0.7, wid * 0.95, warm, 0.03 * full * (0.9 + 0.2 * mid2)); // the band itself
-      if (rnd() < 0.4) { var kn = rnd(), tint = kn < 0.22 ? 2 : kn < 0.3 ? 3 : warm; blob(x, bell() * wid * 0.8, wid * (0.12 + 0.3 * rnd()), tint, (tint > 1 ? 0.11 : 0.08) * full); }
-    }
-    g.globalCompositeOperation = 'destination-out';
-    for (t = 0.02; t <= 0.98; t += 1 / 1100) {
-      var x2 = (t * 2 - 1) * RD, w2 = widthAt(x2), deepn = 0.55 + 0.45 * Math.exp(-x2 * x2 / 2.5);
-      blob(x2, laneAt(x2) + bell() * 0.03, w2 * (0.16 + 0.12 * rnd()), 0, 0.085 * deepn);
-      if (rnd() < 0.012) { // a fork: a thinner lane that leaves the main one at a shallow angle and fades
-        var dir = rnd() < 0.5 ? 1 : -1, len = 0.5 + 0.7 * rnd(), q;
-        for (q = 0; q < 40; q++) { var f = q / 40; blob(x2 + len * f, laneAt(x2) + dir * w2 * 0.75 * f * (0.6 + 0.4 * f), w2 * 0.12, 0, 0.06 * (1 - f)); }
+    for (arm = 0; arm < ARMS; arm++) for (j = 0; j < CLUSTERS; j++) {
+      var cl = clusterAt(arm, j, RD), ca = Math.cos(cl.ang), sa = Math.sin(cl.ang);
+      for (q = 0; q < 7; q++) { // a few overlapping blobs, strung along the arm, make an uneven cloud and not a disc
+        var along = (hash(arm * 100 + j + q * 0.071) - 0.5) * 2.2 * cl.sig * cl.stretch, across = (hash(arm * 100 + j + q * 0.113 + 0.4) - 0.5) * 1.4 * cl.sig;
+        var rad = cl.sig * (1.6 + 1.4 * hash(arm * 100 + j + q * 0.137 + 0.8));
+        g.globalAlpha = 0.075 * cl.rich;
+        g.drawImage(sprites[q === 6 && cl.tint === 1 ? 2 : cl.tint], mid + (cl.x + along * ca - across * sa - rad) * s, mid + (cl.z + along * sa + across * ca - rad) * s, 2 * rad * s, 2 * rad * s);
       }
     }
-    g.globalCompositeOperation = 'source-over';
     g.globalAlpha = 1;
     return (GTEX[key] = { canvas: cv, size: T, unit: 1 / s });
   }
-  // Where every star sits on the sky (x along the band, z across it).
-  //   - Most lie in the band: thick along its middle line and thinning to nothing at its sides, wider in the middle
-  //     of the stage where the galaxy's centre is.
-  //   - The rest are scattered evenly over the whole sky.
+  // Where every speck sits on the galaxy's disc (x and z across it), and where the disc sits on the stage.
+  // Every speck belongs to a cluster: thick at its middle and thinning to nothing, stretched along the arm.
   function starField() {
-    var RD = 1.06 * Math.sqrt(EX * EX + EY * EY), i; // far enough to cover the corners however the sky is turned
+    var hyp = Math.sqrt(EX * EX + EY * EY), flat = 0.8, far = 1.3 * hyp, RD = (far + 1.05 * hyp) / flat, i;
     if (STAR && Math.abs(STAR.RD - RD) < 0.03) return STAR;
     if (!STAR) STAR = { RD: 0, x: new Float32Array(ND), z: new Float32Array(ND), size: new Float32Array(ND), cls: new Uint8Array(ND) };
+    STAR.flat = flat; // the disc is tipped back, so it looks this much shorter top to bottom
+    STAR.cx = -far * EX / hyp; STAR.cy = far * EY / hyp; // the galaxy's middle: out past the bottom left corner
+    var cache = {};
     for (i = 0; i < ND; i++) {
-      var a0 = dust.rnd[i * 3], a1 = dust.rnd[i * 3 + 1], a2 = dust.rnd[i * 3 + 2], pick = (a2 * 7.3) % 1, kind = i % 20, gx, gz;
-      var sz = (a2 * 31.7) % 1; STAR.size[i] = 0.75 + 1.25 * sz * sz * sz; // mostly small, a few larger
-      if (kind >= 13) { // anywhere on the sky
-        var rr = RD * Math.sqrt(a0), an = a1 * TAU; gx = rr * Math.cos(an); gz = rr * Math.sin(an);
-        STAR.cls[i] = pick < 0.6 ? 1 : pick < 0.9 ? 0 : pick < 0.96 ? 2 : 3;
-      } else { // in the band. Across it the stars are spread in a bell shape (three random numbers added together).
-        var bellv = (a1 + (a2 * 13.1) % 1 + (a2 * 57.3) % 1) / 1.5 - 1;
-        gx = kind < 2 ? (a0 * 2 - 1) * 1.3 * Math.sqrt(Math.abs(a0 * 2 - 1)) : (a0 * 2 - 1) * RD; // a few extra near the middle
-        gz = bellv * (0.26 + 0.16 * Math.exp(-gx * gx / 1.2)) * 1.3;
-        STAR.cls[i] = pick < 0.07 ? 2 : pick > 0.96 ? 3 : Math.abs(gx) < 0.7 + 0.9 * pick ? 0 : 1; // warm near the middle, blue further out
+      var a0 = dust.rnd[i * 3], a1 = dust.rnd[i * 3 + 1], a2 = dust.rnd[i * 3 + 2], pick = (a2 * 7.3) % 1, gx, gz;
+      var sz = (a2 * 31.7) % 1; STAR.size[i] = 0.8 + 0.9 * sz * sz * sz; // mostly the usual size, a few larger
+      {
+        var arm = ((i / 3) | 0) % ARMS, j = Math.min(CLUSTERS - 1, (a0 * CLUSTERS) | 0), key = arm * 100 + j, cl = cache[key] || (cache[key] = clusterAt(arm, j, RD));
+        // Two bell-shaped spreads (three random numbers added together): one along the arm, one across it.
+        var b1 = (a1 + (a2 * 13.1) % 1 + (a2 * 57.3) % 1) / 1.5 - 1, b2 = ((a1 * 7.7) % 1 + (a2 * 91.3) % 1 + (a0 * CLUSTERS * 37.1) % 1) / 1.5 - 1;
+        var along = b1 * 2.4 * cl.sig * cl.stretch, across = b2 * 2.4 * cl.sig, ca = Math.cos(cl.ang), sa = Math.sin(cl.ang);
+        gx = cl.x + along * ca - across * sa; gz = cl.z + along * sa + across * ca;
+        STAR.cls[i] = pick < 0.78 ? cl.tint : pick < 0.9 ? 1 : pick < 0.96 ? 0 : 2; // mostly the cluster's own colour
       }
       STAR.x[i] = gx; STAR.z[i] = gz;
     }
@@ -1959,6 +1968,18 @@ details.settings .field{margin-top:12px}
     var style = st.dustStyle || 'stardust';
     // With brightness alone carrying the data, bright dust is what confuses the reading most, so it is turned down a little.
     drawDust(ctx, S, U, c, st, style, cols || posOn ? glow : glow * 0.6, dustN);
+    // Stardust: the cloud's own dust, far particles first. It tumbles with the data and is stirred by the turbulence.
+    for (var pass = 0; pass < 2 && style === 'stardust'; pass++) {
+      ctx.fillStyle = 'rgba(255,255,255,' + ((pass ? 0.7 : 0.33) * glow).toFixed(3) + ')';
+      ctx.beginPath();
+      for (i = 0; i < NS; i++) {
+        z = Z[i]; if ((z >= 0) !== !!pass) continue;
+        if ((cur[i] !== 0 && cur[i] !== 3) || i % 100 >= dustN) continue; // data specks are drawn below at a fixed strength
+        u = DX[i]; v = DY[i]; r = r0 * 0.24 * P.sizeAt(z) * PU[i];
+        ctx.moveTo(u + r, v); ctx.arc(u, v, r, 0, TAU);
+      }
+      ctx.fill();
+    }
     // Unlit data dots: a small speck, always the same strength.
     ctx.fillStyle = 'rgba(255,255,255,0.32)';
     ctx.beginPath();
