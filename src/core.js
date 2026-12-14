@@ -912,7 +912,7 @@
   }
 
   var api = {
-    F: F, ANCHORS: ANCHORS, cloudProject: cloudProject, stepTable: stepTable, warmTables: warmTables, cloudStates: cloudStates, sizeAt: sizeAt, TYPE_TEXT: TYPE_TEXT, TYPE_IMAGE: TYPE_IMAGE, TYPE_FILE: TYPE_FILE,
+    F: F, ANCHORS: ANCHORS, cloudProject: cloudProject, tumble: tumble, stepTable: stepTable, warmTables: warmTables, cloudStates: cloudStates, sizeAt: sizeAt, TYPE_TEXT: TYPE_TEXT, TYPE_IMAGE: TYPE_IMAGE, TYPE_FILE: TYPE_FILE,
     packFile: packFile, unpackFile: unpackFile, groupPlan: groupPlan,
     crc16: crc16, rsEncode: rsEncode, rsDecode: rsDecode, packMessage: packMessage, comboFor: comboFor,
     Sender: Sender, Receiver: Receiver, Scanner: Scanner, symbolsToPacket: symbolsToPacket, spec: spec, kindsFor: kindsFor, frameOf: frameOf, DIRS: DIRS, REPAIR: REPAIR,

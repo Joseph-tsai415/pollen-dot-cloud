@@ -25,7 +25,7 @@
   var make = {
     mode: 'text', sender: null, fps: 8, palette: 'pollen', hold: true,
     position: true, colourOn: true, level: 1, prevDir: null, curDir: null, pos: true, colours: [[255, 90, 95], [255, 210, 63], [69, 255, 182], [77, 168, 255]],
-    t0: 0, idx: -1, prev: null, cur: null, mix: 1, step: 0.5, turb: reduceMotion ? 0 : 0.6, soft: 0.6, size: 1, dust: 1, dustGlow: 0.6, fade: 0.35, dustStyle: 'ink', dustWord: 'pollen', fill: true, time: 0, seqNow: 0,
+    t0: 0, idx: -1, prev: null, cur: null, mix: 1, step: 0.5, turb: reduceMotion ? 0 : 0.6, soft: 0.6, size: 1, dust: 1, dustGlow: 0.6, fade: 0.35, dustStyle: 'ink', dustWord: 'pollen', fill: true, fillAmt: 1, time: 0, seqNow: 0,
     imgSource: null, imgFile: null, imgBytes: null, imgType: 2, large: false
   };
   var pcanvas = $('pattern'), pctx = pcanvas.getContext('2d');
@@ -104,7 +104,10 @@
   //   galaxy: dust forms turning spiral arms
   //   sketch: dust gathers to draw a word or the picture, holds it, then flows away as ink
   //   pulse:  dust rides the cloud while rings of light spread out with every frame
-  var ND = 9000, TINTS = 6, EDGE = F.STAGE; // dust fills the whole stage, out to its edge
+  var ND = 20000, TINTS = 6, EDGE = F.STAGE; // dust fills the whole stage, out to its edge
+  // The stage is a square by default. Shown full screen it is as wide and as tall as the screen, and the art fills all of it.
+  // EX and EY: how far the stage reaches from the middle, in pattern units. OX, OY: where the square starts on the canvas.
+  var EX = EDGE, EY = EDGE, OX = 0, OY = 0, CW = 0, CH = 0, NA = 9000;
   var dust = { x: new Float32Array(ND), y: new Float32Array(ND), ox: new Float32Array(ND), oy: new Float32Array(ND), life: new Float32Array(ND),
     home: new Uint16Array(ND), rnd: new Float32Array(ND * 3), tx: new Float32Array(ND), ty: new Float32Array(ND),
     last: 0, dt: 0, layers: {}, rings: [], lastIdx: -1, shapeKey: '', shapeOK: false };
@@ -154,10 +157,15 @@
     }
     return (dust.shapeOK = true);
   }
-  function dustLayer(S, now) {
-    var L = dust.layers[S];
-    if (!L) { var cv = document.createElement('canvas'); cv.width = cv.height = S; L = dust.layers[S] = { canvas: cv, ctx: cv.getContext('2d'), last: 0 }; }
-    if (now - L.last > 400) L.ctx.clearRect(0, 0, S, S); // stale trails from an earlier view
+  function dustLayer(now) {
+    var key = CW + 'x' + CH, L = dust.layers[key];
+    if (!L) {
+      if (Object.keys(dust.layers).length > 3) dust.layers = {}; // the screen was resized a few times: drop the old ones
+      var cv = document.createElement('canvas'); cv.width = CW; cv.height = CH; L = dust.layers[key] = { canvas: cv, ctx: cv.getContext('2d'), last: 0 };
+    }
+    L.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (now - L.last > 400) L.ctx.clearRect(0, 0, CW, CH); // stale trails from an earlier view
+    L.ctx.setTransform(1, 0, 0, 1, OX, OY);
     L.last = now;
     return L;
   }
@@ -168,19 +176,19 @@
     if (style === 'ink' || style === 'sketch') {
       // Soft clouds of colour behind everything.
       for (b = 0; b < 6; b++) {
-        var hx = c + U * 0.95 * Math.cos(now * 0.00011 * (1 + b * 0.3) + b * 1.7), hy = c + U * 0.9 * Math.sin(now * 0.00009 * (1 + b * 0.2) + b * 2.3);
+        var hx = c + U * 0.7 * EX * Math.cos(now * 0.00011 * (1 + b * 0.3) + b * 1.7), hy = c + U * 0.66 * EY * Math.sin(now * 0.00009 * (1 + b * 0.2) + b * 2.3);
         var hz = ctx.createRadialGradient(hx, hy, 0, hx, hy, 0.8 * U);
         hz.addColorStop(0, dustTint(st, b, 0.07 * glow)); hz.addColorStop(1, dustTint(st, b, 0));
-        ctx.fillStyle = hz; ctx.fillRect(0, 0, S, S);
+        ctx.fillStyle = hz; ctx.fillRect(hx - 0.8 * U, hy - 0.8 * U, 1.6 * U, 1.6 * U);
       }
       // Where the sketch is in its cycle: flow, gather, hold, then flow again.
       var pull = 0;
       if (style === 'sketch' && sketchTargets()) { var cyc = (now / 1000) % 11; pull = cyc < 4.5 ? 0 : cyc < 7 ? (cyc - 4.5) / 2.5 : cyc < 9.6 ? 1 : 0; }
-      var speed = 0.1 + 0.16 * T, L = dustLayer(S, now), lx = L.ctx;
+      var speed = 0.1 + 0.16 * T, L = dustLayer(now), lx = L.ctx;
       if (dt > 0) {
-        for (i = 0; i < ND; i++) {
+        for (i = 0; i < NA; i++) {
           if (dust.life[i] <= 0) { // start again anywhere on the stage
-            dust.x[i] = dust.ox[i] = (Math.random() * 2 - 1) * EDGE; dust.y[i] = dust.oy[i] = (Math.random() * 2 - 1) * EDGE;
+            dust.x[i] = dust.ox[i] = (Math.random() * 2 - 1) * EX; dust.y[i] = dust.oy[i] = (Math.random() * 2 - 1) * EY;
             dust.life[i] = 1.5 + 3.5 * Math.random();
             continue;
           }
@@ -192,37 +200,45 @@
             var k = 1 - Math.exp(-dt * (1.5 + 6 * pull));
             dust.x[i] += (dust.tx[i] - dust.x[i]) * k; dust.y[i] += (dust.ty[i] - dust.y[i]) * k;
           } else dust.life[i] -= dt;
-          if (Math.abs(dust.x[i]) > EDGE + 0.03 || Math.abs(dust.y[i]) > EDGE + 0.03 || nearAnchor(dust.x[i], dust.y[i])) dust.life[i] = 0;
+          if (Math.abs(dust.x[i]) > EX + 0.03 || Math.abs(dust.y[i]) > EY + 0.03 || nearAnchor(dust.x[i], dust.y[i])) dust.life[i] = 0;
         }
         // Old trails fade; new strokes are added on top.
-        lx.globalCompositeOperation = 'destination-out';
-        lx.fillStyle = 'rgba(0,0,0,' + (1 - Math.exp(-dt / 0.5)).toFixed(3) + ')';
-        lx.fillRect(0, 0, S, S);
-        lx.globalCompositeOperation = 'source-over';
-        lx.lineWidth = Math.max(1, S / 620); lx.lineCap = 'round';
+        // The trails must look the same on a fast screen and a slow one, or a fast phone would show brighter dust and be
+        // harder to read. So they fade in fixed steps of about a fifteenth of a second, whatever the frame rate, and each
+        // new stroke has flat ends, so short strokes drawn often add up to the same as long strokes drawn seldom.
+        L.wait = (L.wait || 0) + dt;
+        if (L.wait >= 0.066) {
+          lx.globalCompositeOperation = 'destination-out';
+          lx.fillStyle = 'rgba(0,0,0,' + (1 - Math.exp(-L.wait / 0.5)).toFixed(3) + ')';
+          lx.fillRect(-OX, -OY, CW, CH);
+          lx.globalCompositeOperation = 'source-over';
+          L.wait = 0;
+        }
+        lx.lineWidth = Math.max(1, S / 620); lx.lineCap = 'butt';
         for (b = 0; b < TINTS; b++) {
-          lx.strokeStyle = dustTint(st, b, 0.28);
+          lx.strokeStyle = dustTint(st, b, 0.33);
           lx.beginPath();
-          for (i = b; i < ND; i += TINTS) {
+          for (i = b; i < NA; i += TINTS) {
             if (i % 100 >= dustN || dust.life[i] <= 0) continue;
-            lx.moveTo(c + U * dust.ox[i], c + U * dust.oy[i]); lx.lineTo(c + U * dust.x[i], c + U * dust.y[i] + 0.01);
+            lx.moveTo(c + U * dust.ox[i], c + U * dust.oy[i]); lx.lineTo(c + U * dust.x[i], c + U * dust.y[i]);
           }
           lx.stroke();
         }
       }
-      ctx.globalAlpha = 0.75 * glow; ctx.drawImage(L.canvas, 0, 0); ctx.globalAlpha = 1;
+      ctx.globalAlpha = 0.75 * glow; ctx.drawImage(L.canvas, -OX, -OY); ctx.globalAlpha = 1;
       return;
     }
     if (style === 'galaxy') {
       // Three spiral arms on a tilted disc. The middle turns faster than the rim.
+      var RM = 0.91 * Math.sqrt(EX * EX + EY * EY); // far enough to reach the corners of the stage
       var ct = Math.cos(1.02), sn = Math.sin(1.02), ph = 0.5 + now * 0.00003, cp = Math.cos(ph), sp = Math.sin(ph), t = now / 1000;
       for (var pass = 0; pass < 6; pass++) {
         var arm = pass % 3, far = pass < 3;
         ctx.fillStyle = dustTint(st, arm * 2, (far ? 0.3 : 0.62) * glow);
         ctx.beginPath();
-        for (i = arm; i < ND; i += 3) {
+        for (i = arm; i < NA; i += 3) {
           if (i % 100 >= dustN) continue;
-          var r = 0.1 + 1.75 * Math.sqrt(dust.rnd[i * 3]), ang = arm * 2.0944 + 2.3 * Math.log(r / 0.1) + (dust.rnd[i * 3 + 1] - 0.5) * 0.62 - t * 0.22 / (0.3 + r);
+          var r = 0.1 + RM * Math.sqrt(dust.rnd[i * 3]), ang = arm * 2.0944 + 2.3 * Math.log(r / 0.1) + (dust.rnd[i * 3 + 1] - 0.5) * 0.62 - t * 0.22 / (0.3 + r);
           var gx = r * Math.cos(ang), gy = r * Math.sin(ang), gz = (dust.rnd[i * 3 + 2] - 0.5) * 0.07;
           var y2 = gy * ct - gz * sn, z2 = gy * sn + gz * ct;
           if ((z2 < 0) !== far) continue;
@@ -238,9 +254,9 @@
       // Beyond the cloud, a thin field of dust covers the rest of the stage and sways with the turbulence.
       ctx.fillStyle = dustTint(st, 0, 0.45 * glow);
       ctx.beginPath();
-      for (i = 0; i < ND; i += 2) {
+      for (i = 0; i < NA; i += 2) {
         if (i % 100 >= dustN) continue;
-        u = (dust.rnd[i * 3] * 2 - 1) * EDGE; v = (dust.rnd[i * 3 + 1] * 2 - 1) * EDGE;
+        u = (dust.rnd[i * 3] * 2 - 1) * EX; v = (dust.rnd[i * 3 + 1] * 2 - 1) * EY;
         if (u * u + v * v < 1.2) continue; // the cloud's own dust is drawn there
         streamAt(u, v, tt, out); u += 0.08 * T * out[0]; v += 0.08 * T * out[1];
         if (nearAnchor(u, v)) continue;
@@ -253,17 +269,18 @@
     if (st === make && make.idx !== dust.lastIdx) {
       dust.lastIdx = make.idx;
       if (make.fps <= 9 || make.idx % 2 === 0) dust.rings.push(now);
-      while (dust.rings.length > 20) dust.rings.shift();
+      while (dust.rings.length > 36) dust.rings.shift();
     }
     var rings = dust.rings, nr = rings.length, rho = new Float32Array(nr), q;
+    var reach = 1.04 * Math.sqrt(EX * EX + EY * EY);
     for (q = 0; q < nr; q++) rho[q] = (now - rings[q]) / 1000 * 1.2;
     for (var cls = 0; cls < 3; cls++) {
       ctx.fillStyle = dustTint(st, cls * 2, [0.28, 0.6, 0.95][cls] * glow);
       ctx.beginPath();
-      for (i = 0; i < ND; i++) {
+      for (i = 0; i < NA; i++) {
         if (i % 100 >= dustN) continue;
-        var x0 = (dust.rnd[i * 3] * 2 - 1) * EDGE, y0 = (dust.rnd[i * 3 + 1] * 2 - 1) * EDGE, rad = Math.sqrt(x0 * x0 + y0 * y0) + 1e-6, boost = 0;
-        for (q = 0; q < nr; q++) { var dd = (rad - rho[q]) / 0.035, e2 = dd * dd; if (e2 < 9) { var g2 = Math.exp(-e2) * Math.max(0, 1 - rho[q] / 2); if (g2 > boost) boost = g2; } }
+        var x0 = (dust.rnd[i * 3] * 2 - 1) * EX, y0 = (dust.rnd[i * 3 + 1] * 2 - 1) * EY, rad = Math.sqrt(x0 * x0 + y0 * y0) + 1e-6, boost = 0;
+        for (q = 0; q < nr; q++) { var dd = (rad - rho[q]) / 0.035, e2 = dd * dd; if (e2 < 9) { var g2 = Math.exp(-e2) * Math.max(0, 1 - rho[q] / reach); if (g2 > boost) boost = g2; } }
         if ((boost < 0.2 ? 0 : boost < 0.6 ? 1 : 2) !== cls) continue;
         var push = 1 + 0.03 * boost / rad;
         u = x0 * push; v = y0 * push;
@@ -275,56 +292,74 @@
     }
   }
   // ---------- Stand-in dots ----------
-  // Dots that look just like data dots but mean nothing. They fill the stage outside the cloud, so the
-  // data dots are not a marked-off patch but part of one picture. They sway on the same current as the dust,
-  // change with every frame like real dots, and fade out wherever they would come too close to a data dot.
-  var DEC = (function () {
-    var sp = 0.064, n = Math.floor(2 * EDGE / sp), x = [], y = [];
-    for (var gx = 0; gx < n; gx++) for (var gy = 0; gy < n; gy++) { x.push(-EDGE + (gx + 0.2 + 0.6 * Math.random()) * sp); y.push(-EDGE + (gy + 0.2 + 0.6 * Math.random()) * sp); }
-    var m = x.length;
-    return { n: m, x: Float32Array.from(x), y: Float32Array.from(y), pk: new Uint8Array(m), ck: new Uint8Array(m), pd: new Uint8Array(m), cd: new Uint8Array(m), lastIdx: -2, last: 0 };
-  })();
-  var DG = 0.085, DGN = Math.ceil(2 * (EDGE + 0.1) / DG) + 2, dHead = new Int16Array(DGN * DGN), dNext = new Int16Array(F.DOTS), dX = new Float32Array(F.DOTS), dY = new Float32Array(F.DOTS);
-  function drawDecoys(ctx, S, U, c, st, cols, posOn, r0, sprites, csp, X, Y, cur, mix) {
-    var now = st.time, dt = 0, i, j, out = [0, 0], tt = now * 0.0004, T = st.turb || 0, SH = F.POS_SHIFT, D = P.DIRS;
-    if (now !== DEC.last) { dt = Math.min(0.05, Math.max(0, (now - DEC.last) / 1000)); DEC.last = now; }
-    if (st === make && make.idx !== DEC.lastIdx) { // a new frame: every stand-in takes a new random colour and shift
-      DEC.lastIdx = make.idx;
-      for (i = 0; i < DEC.n; i++) {
-        DEC.pk[i] = DEC.ck[i] || 2; DEC.pd[i] = DEC.cd[i];
+  // Dots that look just like data dots but mean nothing. They are the outer part of the same cloud: a wide shell of
+  // particles round the data, turning with exactly the same tumble. So the whole screen is one cloud turning in space,
+  // and the data dots are simply its middle. Stand-ins change with every frame like real dots, and fade out wherever
+  // they would come too close to a data dot, an anchor or each other.
+  // The shell thins out with distance: each doubling of the distance from the middle holds the same number of dots,
+  // so on screen they are about as dense as the data at the cloud's edge and four times sparser at twice that distance.
+  var SH3 = { n: 0, R: 0 }, SMAX = 6000;
+  function shellFor(R) {
+    if (SH3.n && Math.abs(SH3.R - R) < 0.03) return SH3;
+    var R0 = 1.12, n = Math.min(SMAX, Math.round(2900 * Math.log(R / R0))), i;
+    var x = new Float32Array(n), y = new Float32Array(n), z = new Float32Array(n);
+    for (i = 0; i < n; i++) {
+      var r = R0 * Math.pow(R / R0, Math.random()), h = Math.random() * 2 - 1, a = Math.random() * TAU, w = Math.sqrt(1 - h * h);
+      x[i] = r * w * Math.cos(a); y[i] = r * h; z[i] = r * w * Math.sin(a);
+    }
+    SH3 = { n: n, R: R, x: x, y: y, z: z, pk: new Uint8Array(n), ck: new Uint8Array(n), pd: new Uint8Array(n), cd: new Uint8Array(n), lastIdx: -2, mode: '' };
+    return SH3;
+  }
+  var DG = 0.085, zHead = new Int32Array(1), zW = 0, zH = 0, zNext = new Int32Array(F.DOTS + SMAX), zX = new Float32Array(F.DOTS + SMAX), zY = new Float32Array(F.DOTS + SMAX);
+  function drawDecoys(ctx, U, c, st, cols, posOn, r0, sprites, csp, X, Y, cur, mix) {
+    var now = st.time, i, j, out = [0, 0], tt = now * 0.0004, T = st.turb || 0, SH = F.POS_SHIFT, D = P.DIRS;
+    var R = 1.3 * Math.sqrt(EX * EX + EY * EY), S3 = shellFor(R), n = S3.n, amt = Math.round((st.fillAmt == null ? 1 : st.fillAmt) * 100), mode = (cols ? 'c' : '') + (posOn ? 'p' : '');
+    if ((st === make && make.idx !== S3.lastIdx) || mode !== S3.mode) { // a new frame: every stand-in takes a new random colour and shift
+      S3.lastIdx = st === make ? make.idx : S3.lastIdx; S3.mode = mode;
+      for (i = 0; i < n; i++) {
+        S3.pk[i] = S3.ck[i] || 2; S3.pd[i] = S3.cd[i];
         var rn = (Math.random() * 4) | 0;
-        DEC.ck[i] = cols ? 4 + rn : posOn ? 2 : rn < 2 ? 2 : 1; DEC.cd[i] = posOn ? 1 + ((Math.random() * 4) | 0) : 0;
+        S3.ck[i] = cols ? 4 + rn : posOn ? 2 : rn < 2 ? 2 : 1; S3.cd[i] = posOn ? 1 + ((Math.random() * 4) | 0) : 0;
       }
     }
-    // Where the real data dots are now, so stand-ins can keep clear of them.
-    dHead.fill(-1);
-    var nd = 0;
+    // A grid of where the real data dots are now, so stand-ins can keep clear of them (and of each other).
+    var w = Math.ceil(2 * (EX + 0.1) / DG) + 2, h = Math.ceil(2 * (EY + 0.1) / DG) + 2, nd = 0, g;
+    if (w !== zW || h !== zH) { zW = w; zH = h; zHead = new Int32Array(w * h); }
+    zHead.fill(-1);
     for (i = 0; i < NS && nd < F.DOTS; i++) {
       if (cur[i] === 0 || cur[i] === 3) continue;
-      dX[nd] = X[i]; dY[nd] = Y[i];
-      var g = Math.floor((X[i] + EDGE + 0.1) / DG) * DGN + Math.floor((Y[i] + EDGE + 0.1) / DG); dNext[nd] = dHead[g]; dHead[g] = nd; nd++;
+      zX[nd] = X[i]; zY[nd] = Y[i];
+      g = Math.floor((X[i] + EX + 0.1) / DG) * zH + Math.floor((Y[i] + EY + 0.1) / DG); zNext[nd] = zHead[g]; zHead[g] = nd; nd++;
     }
-    var sway = 0.012 + 0.03 * T; // each one sways about its own place, so they never bunch up or leave gaps
-    for (i = 0; i < DEC.n; i++) {
-      var x = DEC.x[i], y = DEC.y[i];
-      streamAt(x, y, tt, out); x += out[0] * sway; y += out[1] * sway;
-      if (nearAnchor(x, y, 0.175) || Math.abs(x) > EDGE - 0.02 || Math.abs(y) > EDGE - 0.02) continue;
-      var cx = Math.floor((x + EDGE + 0.1) / DG), cy = Math.floor((y + EDGE + 0.1) / DG), near = 1;
+    var nData = nd, t = P.tumble(st.step), ca = Math.cos(t[0]), sa = Math.sin(t[0]), cb = Math.cos(t[1]), sb = Math.sin(t[1]), cg = Math.cos(t[2]), sg = Math.sin(t[2]), sway = 0.02 * T;
+    for (i = 0; i < n; i++) {
+      if (i % 100 >= amt) continue;
+      var x1 = S3.x[i] * ca + S3.z[i] * sa, z1 = S3.z[i] * ca - S3.x[i] * sa, y2 = S3.y[i] * cb - z1 * sb;
+      var x = x1 * cg - y2 * sg, y = -(x1 * sg + y2 * cg);
+      if (Math.abs(x) > EX + 0.03 || Math.abs(y) > EY + 0.03) continue;
+      if (sway > 0) { streamAt(x, y, tt, out); x += out[0] * sway; y += out[1] * sway; }
+      if (nearAnchor(x, y, 0.175)) continue;
+      var cx = Math.floor((x + EX + 0.1) / DG), cy = Math.floor((y + EY + 0.1) / DG), nearD = 1, nearS = 1;
+      if (cx < 1 || cy < 1 || cx >= zW - 1 || cy >= zH - 1) continue;
       for (var a = -1; a <= 1; a++) for (var b = -1; b <= 1; b++) {
-        var cell = (cx + a) * DGN + cy + b;
-        if (cell < 0 || cell >= dHead.length) continue;
-        for (j = dHead[cell]; j >= 0; j = dNext[j]) { var ddx = x - dX[j], ddy = y - dY[j], d2 = ddx * ddx + ddy * ddy; if (d2 < near) near = d2; }
+        for (j = zHead[(cx + a) * zH + cy + b]; j >= 0; j = zNext[j]) {
+          var ddx = x - zX[j], ddy = y - zY[j], d2 = ddx * ddx + ddy * ddy;
+          if (j < nData) { if (d2 < nearD) nearD = d2; } else if (d2 < nearS) nearS = d2;
+        }
       }
-      var show = (Math.sqrt(near) - 0.062) / 0.02; // gone inside 0.062 of a data dot, fully there beyond 0.082
-      if (show <= 0) continue;
+      // Gone inside 0.062 of a data dot and fully there beyond 0.082. Stand-ins may sit a little closer to each other.
+      var show = Math.min((Math.sqrt(nearD) - 0.062) / 0.02, (Math.sqrt(nearS) - 0.046) / 0.016);
+      if (show <= 0.03) continue;
       if (show > 1) show = 1;
-      var pk = DEC.pk[i], qk = DEC.ck[i], d0 = DEC.pd[i], d1 = DEC.cd[i];
+      if (nd < zX.length) { zX[nd] = x; zY[nd] = y; g = cx * zH + cy; zNext[nd] = zHead[g]; zHead[g] = nd; nd++; }
+      var pk = S3.pk[i], qk = S3.ck[i], d0 = S3.pd[i], d1 = S3.cd[i];
       if (d0 || d1) {
         var sx0 = d0 ? D[d0 - 1][0] : 0, sy0 = d0 ? D[d0 - 1][1] : 0, sx1 = d1 ? D[d1 - 1][0] : 0, sy1 = d1 ? D[d1 - 1][1] : 0;
         x += SH * (sx0 + (sx1 - sx0) * mix); y += SH * (sy0 + (sy1 - sy0) * mix);
       }
-      var lv = (pk === 1 ? 0 : 1) * (1 - mix) + (qk === 1 ? 0 : 1) * mix, r = r0 * (0.3 + 0.7 * lv) * 0.9 * HALO, u = c + U * x, v = c + U * y;
+      var lv = (pk === 1 ? 0 : 1) * (1 - mix) + (qk === 1 ? 0 : 1) * mix;
       if (lv <= 0.02) continue;
+      var depth = 0.82 + 0.2 * (S3.y[i] * sb + z1 * cb) / R, r = r0 * (0.3 + 0.7 * lv) * depth * HALO, u = c + U * x, v = c + U * y;
       if (cols) {
         var was = csp[pk >= 4 ? pk - 4 : i & 3], is = csp[qk >= 4 ? qk - 4 : i & 3];
         if (was !== is && mix < 1) { ctx.globalAlpha = show * (1 - mix); ctx.drawImage(was, u - r, v - r, r * 2, r * 2); ctx.globalAlpha = show * mix; ctx.drawImage(is, u - r, v - r, r * 2, r * 2); }
@@ -333,7 +368,8 @@
     }
     ctx.globalAlpha = 1;
   }
-  // Draws one frame of the pattern. S is the canvas size in pixels.
+  // Draws one frame of the pattern. S is the size of the square in pixels. W and H are the canvas size when it is not
+  // a square (full screen): the square sits in the middle and the art carries on round it.
   // st.step is how far the cloud has tumbled. st.prev and st.cur say what each particle is:
   // 0 dust, 1 data dot unlit, 2 data dot lit, 3 spare particle lit, 4 to 7 data dot in colour 0 to 3.
   // st.colours: the 4 data colours, when colour carries the data. They are also shown in the middle of the anchors.
@@ -343,14 +379,16 @@
   // st.soft, st.size, st.dust and st.dustGlow only change the look: soft edges, particle size, how much dust and how bright.
   var DX = new Float32Array(NS), DY = new Float32Array(NS), PU = new Float32Array(NS), BK = new Uint8Array(NS), LV = new Float32Array(NS);
   var LEVEL = [0, 0, 1, 0.7, 1, 1, 1, 1], LOOSE = [1, 0, 0, 0.12, 0, 0, 0, 0];
-  function drawPattern(ctx, S, st) {
+  function drawPattern(ctx, S, st, W, H) {
     var U = S / 2 / F.STAGE, c = S / 2, i, u, v, z, r, T = st.turb || 0, tt = st.time * 0.0004;
+    CW = W || S; CH = H || S; OX = Math.round((CW - S) / 2); OY = Math.round((CH - S) / 2); EX = CW / 2 / U; EY = CH / 2 / U;
+    NA = Math.min(ND, Math.round(9000 * EX * EY / (EDGE * EDGE)));
     var soft = st.soft || 0, size = st.size || 1, dustN = Math.round((st.dust == null ? 1 : st.dust) * 100), glow = st.dustGlow == null ? 0.6 : st.dustGlow;
     P.cloudProject(st.step, pos);
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, OX, OY);
     ctx.globalAlpha = 1;
     ctx.fillStyle = '#0A1020';
-    ctx.fillRect(0, 0, S, S);
+    ctx.fillRect(-OX, -OY, CW, CH);
     var cols = st === make ? make.active : st.colours || null, posOn = !!st.pos, pd = st.prevDir, cd = st.curDir, SH = F.POS_SHIFT, D = P.DIRS;
     if (soft > 0 && !cols) { // a faint haze behind the cloud (left out in colour mode, where it would tint the dots)
       var hz = ctx.createRadialGradient(c, c, 0, c, c, 1.25 * U);
@@ -425,7 +463,7 @@
       } else { ctx.globalAlpha = al; ctx.drawImage(now || was, DX[i] - r, DY[i] - r, r * 2, r * 2); }
     }
     ctx.globalAlpha = 1;
-    if (st.fill) drawDecoys(ctx, S, U, c, st, cols, posOn, r0, sp, csp, X, Y, cur, mix);
+    if (st.fill) drawDecoys(ctx, U, c, st, cols, posOn, r0, sp, csp, X, Y, cur, mix);
     ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = (F.A_OUT - F.A_GAP) * U;
     for (i = 0; i < 4; i++) {
       u = c + U * P.ANCHORS[i][0]; v = c + U * P.ANCHORS[i][1];
@@ -434,6 +472,7 @@
       ctx.fillStyle = cols ? 'rgb(' + cols[i].join(',') + ')' : '#FFFFFF';
       ctx.beginPath(); ctx.arc(u, v, F.A_CORE * U, 0, TAU); ctx.fill();
     }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
   function isStatic() { return make.sender && make.sender.blocks === 1 && make.hold; }
   function advance(now) {
@@ -451,9 +490,11 @@
     make.time = now;
   }
   function sizePattern() {
-    var css = pcanvas.clientWidth || 360, dpr = Math.min(window.devicePixelRatio || 1, 3);
-    var S = Math.max(360, Math.min(1080, Math.round(css * dpr)));
-    if (pcanvas.width !== S) { pcanvas.width = S; pcanvas.height = S; }
+    var cw = pcanvas.clientWidth || 360, ch = make.large ? pcanvas.clientHeight || cw : cw, dpr = Math.min(window.devicePixelRatio || 1, 3);
+    // Keep the square between 360 and 1080 pixels. A full screen is held to about a million pixels so it stays smooth.
+    var lo = Math.min(cw, ch), hi = Math.max(cw, ch), k = Math.min(Math.max(dpr, 360 / lo), 1080 / lo, Math.max(360 / lo, Math.sqrt(1.05e6 / (lo * hi))));
+    var W = Math.round(cw * k), H = Math.round(ch * k);
+    if (pcanvas.width !== W || pcanvas.height !== H) { pcanvas.width = W; pcanvas.height = H; }
   }
   // Message bytes carried by one frame with the current settings: one packet per layer in use.
   function frameBytes() { var k = P.kindsFor(make.position, make.colourOn); return P.spec(k[0], make.level).BLOCK * k.length; }
@@ -654,7 +695,7 @@
   $('layPos').checked = make.position; $('layCol').checked = make.colourOn; $('repair').value = make.level;
   $('colourBox').hidden = !make.colourOn; $('paletteBox').hidden = make.colourOn;
   // Look sliders: each maps a 0 to 100 slider (or a percentage) onto one drawing setting.
-  var LOOK = [['turb', 'turb', 100], ['soft', 'soft', 100], ['psize', 'size', 100], ['dust', 'dust', 100], ['dustGlow', 'dustGlow', 100], ['fade', 'fade', 100]];
+  var LOOK = [['turb', 'turb', 100], ['soft', 'soft', 100], ['psize', 'size', 100], ['dust', 'dust', 100], ['dustGlow', 'dustGlow', 100], ['fade', 'fade', 100], ['fillAmt', 'fillAmt', 100]];
   var LOOK_START = {};
   LOOK.forEach(function (d) {
     var el = $(d[0]);
@@ -671,18 +712,41 @@
     LOOK.forEach(function (d) { make[d[1]] = LOOK_START[d[1]]; $(d[0]).value = Math.round(make[d[1]] * d[2]); $(d[0] + 'Val').textContent = $(d[0]).value; });
   });
   $('hold').addEventListener('change', function () { make.hold = this.checked; make.cur = null; make.curDir = null; make.idx = -1; make.t0 = performance.now(); updateFacts(); });
-  function setLarge(on) {
-    make.large = on; $('stage').classList.toggle('large', on); $('stageClose').hidden = !on;
-    setTimeout(sizePattern, 30);
+  // Full screen: the stage covers the whole screen and the art fills it. Where the browser allows, the page's own
+  // bars are hidden too. Where it does not (an iPhone, or a page shown inside another page), the stage still covers the page.
+  var wake = null, quietTimer = 0;
+  function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+  function showClose() {
+    var stage = $('stage'); stage.classList.remove('quiet'); clearTimeout(quietTimer);
+    quietTimer = setTimeout(function () { if (make.large) stage.classList.add('quiet'); }, 3000);
   }
+  function setLarge(on) {
+    var stage = $('stage');
+    make.large = on; stage.classList.toggle('large', on); $('stageClose').hidden = !on;
+    if (on) {
+      showClose();
+      try { var go = stage.requestFullscreen || stage.webkitRequestFullscreen; if (go) { var p = go.call(stage); if (p && p.catch) p.catch(function () {}); } } catch (e) {}
+      // Keep the screen awake while the pattern plays, where the browser supports it.
+      try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { if (make.large) wake = w; else w.release(); }).catch(function () {}); } catch (e2) {}
+    } else {
+      clearTimeout(quietTimer); stage.classList.remove('quiet');
+      try { if (fsElement()) { var out = document.exitFullscreen || document.webkitExitFullscreen; if (out) { var q = out.call(document); if (q && q.catch) q.catch(function () {}); } } } catch (e3) {}
+      if (wake) { try { wake.release(); } catch (e4) {} wake = null; }
+    }
+    setTimeout(sizePattern, 30); setTimeout(sizePattern, 350);
+  }
+  function fsChanged() { if (make.large && !fsElement() && fsWas) setLarge(false); fsWas = !!fsElement(); sizePattern(); }
+  var fsWas = false;
+  document.addEventListener('fullscreenchange', fsChanged); document.addEventListener('webkitfullscreenchange', fsChanged);
+  $('stage').addEventListener('click', function (e) { if (make.large && e.target !== $('stageClose')) showClose(); });
   $('btnLarge').addEventListener('click', function () { setLarge(true); });
-  $('stageClose').addEventListener('click', function () { setLarge(false); });
+  $('stageClose').addEventListener('click', function (e) { e.stopPropagation(); setLarge(false); });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && make.large) setLarge(false); });
   window.addEventListener('resize', function () { sizePattern(); scan.mapKey = ''; });
   $('btnSavePng').addEventListener('click', function () {
     if (!downloads || !make.cur) return;
     var c = document.createElement('canvas'); c.width = 1400; c.height = 1400;
-    drawPattern(c.getContext('2d'), 1400, { step: make.step, turb: make.turb, soft: make.soft, size: make.size, dust: make.dust, dustGlow: make.dustGlow, dustStyle: make.dustStyle === 'galaxy' ? 'galaxy' : 'drift', fill: make.fill, colours: make.active, pos: make.pos, prevDir: make.curDir, curDir: make.curDir, time: make.time, palette: make.palette, mix: 1, prev: make.cur, cur: make.cur });
+    drawPattern(c.getContext('2d'), 1400, { step: make.step, turb: make.turb, soft: make.soft, size: make.size, dust: make.dust, dustGlow: make.dustGlow, dustStyle: make.dustStyle === 'galaxy' ? 'galaxy' : 'drift', fill: make.fill, fillAmt: make.fillAmt, colours: make.active, pos: make.pos, prevDir: make.curDir, curDir: make.curDir, time: make.time, palette: make.palette, mix: 1, prev: make.cur, cur: make.cur });
     c.toBlob(function (blob) {
       downloads.save({ filename: 'pollen-pattern.png', data: blob }).then(function () { note($('saveNote'), 'Saved.'); })
         .catch(function (err) { note($('saveNote'), err && err.code === 'declined' ? '' : 'The picture could not be saved here.'); });
@@ -1066,7 +1130,7 @@
     var showMake = current === 'make' || make.large, simOn = current === 'scan' && scan.source === 'sim';
     if (!make.sender || (!showMake && !simOn)) return;
     advance(now);
-    if (showMake) drawPattern(pctx, pcanvas.width, make);
+    if (showMake) drawPattern(pctx, Math.min(pcanvas.width, pcanvas.height), make, pcanvas.width, pcanvas.height);
     if (simOn) simStep(now);
   }
   // Saving a file: make a link to the data and click it.
