@@ -23,9 +23,9 @@
 
   // ================= MAKE =================
   var make = {
-    mode: 'text', sender: null, fps: 8, palette: 'pollen', hold: true,
+    mode: 'text', sender: null, fps: 8, palette: 'pollen', hold: false,
     position: true, colourOn: true, level: 1, prevDir: null, curDir: null, pos: true, colours: [[255, 90, 95], [255, 210, 63], [69, 255, 182], [77, 168, 255]],
-    t0: 0, idx: -1, prev: null, cur: null, mix: 1, step: 0.5, turb: reduceMotion ? 0 : 0.6, soft: 0.6, size: 1, dust: 1, dustGlow: 0.6, fade: 0.35, dustStyle: 'ink', dustWord: 'pollen', fill: true, fillAmt: 1, fillFall: 2, time: 0, seqNow: 0,
+    t0: 0, idx: -1, prev: null, cur: null, mix: 1, step: 0.5, turb: reduceMotion ? 0 : 0.6, soft: 0.6, size: 1, dust: 1, dustGlow: 0.6, fade: 0.35, dustStyle: 'ink', dustWord: 'pollen', fill: true, fillAmt: 1, fillFall: 2, fillDim: 0, fillShrink: 0, time: 0, seqNow: 0,
     imgSource: null, imgFile: null, imgBytes: null, imgType: 2, large: false
   };
   var pcanvas = $('pattern'), pctx = pcanvas.getContext('2d');
@@ -330,7 +330,7 @@
   var DG = 0.085, zHead = new Int32Array(1), zW = 0, zH = 0, zNext = new Int32Array(F.DOTS + SMAX), zX = new Float32Array(F.DOTS + SMAX), zY = new Float32Array(F.DOTS + SMAX);
   function drawDecoys(ctx, U, c, st, cols, posOn, r0, sprites, csp, X, Y, cur, mix) {
     var now = st.time, i, j, out = [0, 0], tt = now * 0.0004, T = st.turb || 0, SH = F.POS_SHIFT, D = P.DIRS;
-    var R = 1.3 * Math.sqrt(EX * EX + EY * EY), S3 = shellFor(R, st.fillFall == null ? 2 : st.fillFall), n = S3.n, amt = Math.round((st.fillAmt == null ? 1 : st.fillAmt) * 100), mode = (cols ? 'c' : '') + (posOn ? 'p' : '');
+    var R = 1.3 * Math.sqrt(EX * EX + EY * EY), S3 = shellFor(R, st.fillFall == null ? 2 : st.fillFall), n = S3.n, amt = Math.round((st.fillAmt == null ? 1 : st.fillAmt) * 100), mode = (cols ? 'c' : '') + (posOn ? 'p' : ''), dimP = st.fillDim || 0, shrinkP = st.fillShrink || 0;
     if ((st === make && make.idx !== S3.lastIdx) || mode !== S3.mode) { // a new frame: every stand-in takes a new random colour and shift
       S3.lastIdx = st === make ? make.idx : S3.lastIdx; S3.mode = mode;
       for (i = 0; i < n; i++) {
@@ -368,6 +368,14 @@
       var show = Math.min((Math.sqrt(nearD) - 0.062) / 0.02, (Math.sqrt(nearS) - 0.046) / 0.016);
       if (show <= 0.03) continue;
       if (show > 1) show = 1;
+      // Past the cloud's edge a stand-in can also grow dimmer and smaller with distance, each by its own setting.
+      // Dimming follows 1 / distance^p like the thinning (p = 2 is how light fades). Shrinking with p = 1 is how
+      // things look to the eye: twice as far, half the size.
+      var far = (x * x + y * y) / 1.5625, small = 1; // 1.5625 = 1.25 squared: the cloud's edge
+      if (far > 1) {
+        if (shrinkP > 0) small = Math.max(0.25, Math.pow(far, -shrinkP / 2));
+        if (dimP > 0) show *= Math.max(0.05, Math.pow(far, -dimP / 2));
+      }
       if (nd < zX.length) { zX[nd] = x; zY[nd] = y; g = cx * zH + cy; zNext[nd] = zHead[g]; zHead[g] = nd; nd++; }
       var pk = S3.pk[i], qk = S3.ck[i], d0 = S3.pd[i], d1 = S3.cd[i];
       if (d0 || d1) {
@@ -376,7 +384,7 @@
       }
       var lv = (pk === 1 ? 0 : 1) * (1 - mix) + (qk === 1 ? 0 : 1) * mix;
       if (lv <= 0.02) continue;
-      var depth = 0.82 + 0.2 * (S3.y[i] * sb + z1 * cb) / R, r = r0 * (0.3 + 0.7 * lv) * depth * HALO, u = c + U * x, v = c + U * y;
+      var depth = 0.82 + 0.2 * (S3.y[i] * sb + z1 * cb) / R, r = r0 * (0.3 + 0.7 * lv) * depth * small * HALO, u = c + U * x, v = c + U * y;
       if (cols) {
         var was = csp[pk >= 4 ? pk - 4 : i & 3], is = csp[qk >= 4 ? qk - 4 : i & 3];
         if (was !== is && mix < 1) { ctx.globalAlpha = show * (1 - mix); ctx.drawImage(was, u - r, v - r, r * 2, r * 2); ctx.globalAlpha = show * mix; ctx.drawImage(is, u - r, v - r, r * 2, r * 2); }
@@ -725,13 +733,23 @@
   $('dustWord').addEventListener('input', function () { make.dustWord = this.value; });
   $('fillStage').checked = make.fill;
   $('fillStage').addEventListener('change', function () { make.fill = this.checked; });
-  // How fast the stand-in dots thin out. The slider runs from 0 (even) through 2 (the way light fades) to 4 (close to the data).
-  function showFall() { var p = make.fillFall; $('fillFall').value = Math.round(p * 25); $('fillFallVal').textContent = p < 0.05 ? 'even' : Math.abs(p - 2) < 0.05 ? 'like light' : p < 2 ? 'slower than light' : 'faster than light'; }
-  $('fillFall').addEventListener('input', function () { make.fillFall = +this.value / 25; showFall(); });
-  showFall();
+  // Three sliders say what happens to stand-in dots as they get further from the data: fewer, dimmer, smaller.
+  // Each row: slider id, the setting it drives, the slider's top value in that setting, and how to name the value.
+  function lightWord(p) { return p < 0.05 ? 'even' : Math.abs(p - 2) < 0.05 ? 'like light' : p < 2 ? 'slower than light' : 'faster than light'; }
+  var FAR = [
+    ['fillFall', 'fillFall', 4, lightWord],
+    ['fillDim', 'fillDim', 4, function (p) { return p < 0.05 ? 'off' : lightWord(p); }],
+    ['fillShrink', 'fillShrink', 2, function (p) { return p < 0.03 ? 'off' : Math.abs(p - 1) < 0.03 ? 'as the eye sees' : p < 1 ? 'gentle' : 'strong'; }]
+  ], FAR_START = {};
+  function showFar(d) { $(d[0]).value = Math.round(make[d[1]] / d[2] * 100); $(d[0] + 'Val').textContent = d[3](make[d[1]]); }
+  FAR.forEach(function (d) {
+    FAR_START[d[1]] = make[d[1]];
+    $(d[0]).addEventListener('input', function () { make[d[1]] = +this.value / 100 * d[2]; showFar(d); });
+    showFar(d);
+  });
   $('btnLookReset').addEventListener('click', function () {
     LOOK.forEach(function (d) { make[d[1]] = LOOK_START[d[1]]; $(d[0]).value = Math.round(make[d[1]] * d[2]); $(d[0] + 'Val').textContent = $(d[0]).value; });
-    make.fillFall = 2; showFall();
+    FAR.forEach(function (d) { make[d[1]] = FAR_START[d[1]]; showFar(d); });
   });
   $('hold').addEventListener('change', function () { make.hold = this.checked; make.cur = null; make.curDir = null; make.idx = -1; make.t0 = performance.now(); updateFacts(); });
   // Full screen: the stage covers the whole screen and the art fills it. Where the browser allows, the page's own
@@ -768,7 +786,7 @@
   $('btnSavePng').addEventListener('click', function () {
     if (!downloads || !make.cur) return;
     var c = document.createElement('canvas'); c.width = 1400; c.height = 1400;
-    drawPattern(c.getContext('2d'), 1400, { step: make.step, turb: make.turb, soft: make.soft, size: make.size, dust: make.dust, dustGlow: make.dustGlow, dustStyle: make.dustStyle === 'galaxy' ? 'galaxy' : 'drift', fill: make.fill, fillAmt: make.fillAmt, fillFall: make.fillFall, colours: make.active, pos: make.pos, prevDir: make.curDir, curDir: make.curDir, time: make.time, palette: make.palette, mix: 1, prev: make.cur, cur: make.cur });
+    drawPattern(c.getContext('2d'), 1400, { step: make.step, turb: make.turb, soft: make.soft, size: make.size, dust: make.dust, dustGlow: make.dustGlow, dustStyle: make.dustStyle === 'galaxy' ? 'galaxy' : 'drift', fill: make.fill, fillAmt: make.fillAmt, fillFall: make.fillFall, fillDim: make.fillDim, fillShrink: make.fillShrink, colours: make.active, pos: make.pos, prevDir: make.curDir, curDir: make.curDir, time: make.time, palette: make.palette, mix: 1, prev: make.cur, cur: make.cur });
     c.toBlob(function (blob) {
       downloads.save({ filename: 'pollen-pattern.png', data: blob }).then(function () { note($('saveNote'), 'Saved.'); })
         .catch(function (err) { note($('saveNote'), err && err.code === 'declined' ? '' : 'The picture could not be saved here.'); });

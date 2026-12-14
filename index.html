@@ -234,10 +234,12 @@ input[type="color"]{width:56px;height:46px;padding:2px;border:1px solid var(--li
       <div class="field"><label for="dustGlow">Dust brightness: <span id="dustGlowVal">60</span></label><input type="range" id="dustGlow" min="0" max="100" step="1" value="60"></div>
       <div class="field"><label for="fillAmt">Stand-in dots: <span id="fillAmtVal">100</span>%</label><input type="range" id="fillAmt" min="0" max="100" step="1" value="100"></div>
       <div class="field"><label for="fillFall">Stand-in dots thin out: <span id="fillFallVal">like light</span></label><input type="range" id="fillFall" min="0" max="100" step="1" value="50" aria-describedby="fillFallHint"><p class="hint" id="fillFallHint">Left: even across the stage. Middle: the way light fades with distance. Right: close to the data.</p></div>
+      <div class="field"><label for="fillDim">Stand-in dots get dimmer: <span id="fillDimVal">off</span></label><input type="range" id="fillDim" min="0" max="100" step="1" value="0" aria-describedby="fillDimHint"><p class="hint" id="fillDimHint">Left: all the same brightness. Middle: dimmer the way light fades.</p></div>
+      <div class="field"><label for="fillShrink">Stand-in dots get smaller: <span id="fillShrinkVal">off</span></label><input type="range" id="fillShrink" min="0" max="100" step="1" value="0" aria-describedby="fillShrinkHint"><p class="hint" id="fillShrinkHint">Left: all the same size. Middle: half the size at twice the distance, as the eye sees far things.</p></div>
       <div class="field"><label for="fade">Fade between patterns: <span id="fadeVal">35</span>%</label><input type="range" id="fade" min="5" max="60" step="1" value="35"></div>
       <div class="field"><label for="turb">Turbulence: <span id="turbVal">60</span></label><input type="range" id="turb" min="0" max="100" step="1" value="60"></div>
       <button class="btn ghost small" id="btnLookReset" type="button" style="align-self:flex-start">Reset look</button>
-      <label class="check" id="holdRow" hidden><input type="checkbox" id="hold" checked> Hold still. This message fits in one pattern.</label>
+      <label class="check" id="holdRow" hidden><input type="checkbox" id="hold"> Hold still, to print it or save it as one picture. This message fits in one pattern.</label>
       <div class="row">
         <a class="btn" href="#scan">Scan this pattern</a>
         <button class="btn ghost" id="btnSavePng" type="button" hidden>Save pattern as picture</button>
@@ -380,7 +382,7 @@ details.settings .field{margin-top:12px}
       <li><strong>Brightness.</strong> With position and colour both off, a data dot is simply lit or unlit. That is 1 bit a dot.</li>
       <li><strong>Dust.</strong> Everything else is dust. It carries no data, so it is free to be art. It is kept faint and fine so it cannot be mistaken for data. A few spare particles that sit clear of the data dots light up at random.</li>
       <li><strong>Dust styles.</strong> Ink runs the dust along curling streams with trails. Sketch gathers it to draw a word or the picture, then lets it flow away. Galaxy turns it in spiral arms. Pulse sends a ring of light through it with every frame. Drift lets it ride the cloud.</li>
-      <li><strong>Stand-in dots.</strong> The cloud does not stop at the data. A wide shell of extra dots surrounds it and turns with the same tumble, so the whole stage is one cloud turning in space. The shell thins out with distance, and you choose how fast. On screen the number of dots falls as 1 / distance<sup>p</sup>. The slider sets p from 0 (even) to 4. In the middle p is 2, which is how light fades: at twice the distance the dots are four times sparser. Close to the data they are always about as dense as the data. These outer dots look like data dots and change with every frame, but they mean nothing. The scanner never looks at them, because it only reads the spots it has worked out for this step.</li>
+      <li><strong>Stand-in dots.</strong> The cloud does not stop at the data. A wide shell of extra dots surrounds it and turns with the same tumble, so the whole stage is one cloud turning in space. The shell thins out with distance, and you choose how fast. On screen the number of dots falls as 1 / distance<sup>p</sup>. The slider sets p from 0 (even) to 4. In the middle p is 2, which is how light fades: at twice the distance the dots are four times sparser. Close to the data they are always about as dense as the data. Two more sliders make the far dots dimmer and smaller in the same way. Both start switched off. These outer dots look like data dots and change with every frame, but they mean nothing. The scanner never looks at them, because it only reads the spots it has worked out for this step.</li>
       <li><strong>Full screen.</strong> The stage grows to the shape of the screen. The square with the four anchors stays in the middle, and the dust and stand-in dots carry on to every edge. Tap the screen to bring back the Close button.</li>
       <li><strong>Turbulence.</strong> A slow swirl that stirs the dust. The data dots barely move.</li>
       <li><strong>4 ring anchors</strong> in the corners. The scanner uses them to find the pattern and to undo camera tilt. When colour is on, the middle of each ring shows one of the 4 data colours.</li>
@@ -394,7 +396,7 @@ details.settings .field{margin-top:12px}
       <li><strong>Make packets.</strong> Packets take turns between the groups. Within a group, even packets carry one block each, in turn. Odd packets carry a random mix of blocks, joined with XOR. The mix is set by the packet number, so the scanner can work out which blocks are in it.</li>
       <li><strong>Add a header:</strong> layer and repair strength, message length, message ID, packet number. Add a CRC-16 check.</li>
       <li><strong>Add repair bytes.</strong> Reed-Solomon fills the packet up to one frame: 192 bytes for position or colour, 96 for brightness. You choose how many of those are repair bytes. Half of the repair bytes is the number of wrong bytes that can be fixed.</li>
-      <li><strong>Scramble</strong> with a fixed mask, so every frame uses all the positions and colours about equally.</li>
+      <li><strong>Scramble</strong> with a mask, so every frame uses all the positions and colours about equally. Each of the 720 steps of the tumble has its own mask. So a short message that fits in one frame, and is simply sent again and again, still looks new in every frame. Every frame carries the whole message, so none is wasted.</li>
       <li><strong>Place.</strong> Position carries one packet and colour carries another, in the same frame, on the same 768 dots. Dots that sit together share a byte, so one smudge damages few bytes.</li>
       <li><strong>Show</strong> a new frame several times a second. The cloud tumbles one step with each frame.</li>
     </ol>
@@ -456,7 +458,7 @@ details.settings .field{margin-top:12px}
     colour layer:   dot[i] = nearest of the 4 anchor colours to the colour where dot i is,
                     then re-centre the 4 colours on their dots and match again
     for each layer:
-      bytes  = pack(dots) XOR mask                           // 192 bytes
+      bytes  = pack(dots) XOR mask[step]                           // 192 bytes
       packet = reedSolomonRepair(bytes), trying each repair strength
       keep it if crc16 matches and packet.number fits this step
     if a layer could not be read: add spot[] and colours to the running sum for this step, read the sum
@@ -654,11 +656,19 @@ details.settings .field{margin-top:12px}
       return (t ^ (t >>> 14)) >>> 0;
     };
   }
-  var MASK = (function () {
-    var r = rng(0x504F4C4E), m = new Uint8Array(192);
+  // The scrambling mask. Every step of the tumble has its own, so the same bytes look different in every frame.
+  // That is what keeps a short message, which fits in one frame and is simply sent again and again, from showing
+  // the same picture each time. The scanner knows which step it is looking at, so it knows which mask to take off.
+  var MASKS = new Array(F.STEPS);
+  function maskFor(k) {
+    k = ((k % F.STEPS) + F.STEPS) % F.STEPS | 0;
+    var m = MASKS[k];
+    if (m) return m;
+    var r = rng((0x504F4C4E ^ Math.imul(k + 1, 0x9E3779B1)) >>> 0);
+    m = MASKS[k] = new Uint8Array(192);
     for (var i = 0; i < 192; i++) m[i] = (r() >>> 13) & 255;
     return m;
-  })();
+  }
 
   // ---------- The particle cloud ----------
   // Particles fill a lumpy volume. Positions are kept as whole numbers (scale Q), and every step
@@ -834,7 +844,7 @@ details.settings .field{margin-top:12px}
   };
   // Frame number `idx`: the tumble step, and for each layer one value per data dot (0 or 1, or 0 to 3).
   Sender.prototype.frame = function (idx) {
-    var n = this.specs.length, layers = [];
+    var n = this.specs.length, layers = [], MASK = maskFor(idx % F.STEPS);
     for (var li = 0; li < n; li++) {
       var sp = this.specs[li], cw = rsEncode(this.packet(idx * n + li, sp), sp), out = new Uint8Array(F.DOTS), per = 8 / sp.bits, mask = (1 << sp.bits) - 1;
       for (var i = 0; i < sp.N; i++) {
@@ -849,8 +859,9 @@ details.settings .field{margin-top:12px}
   function frameOf(pk) { var seq = (pk[6] << 16) | (pk[7] << 8) | pk[8]; return (pk[0] & 7) >= 3 ? seq >> 1 : seq; }
   // Turns 768 dot readings back into a checked packet, or null. `kinds` are the layer kinds it may be.
   // The repair strength is not known in advance, so each is tried, the likely one first.
-  function symbolsToPacket(sym, kinds, hint) {
-    var probe = spec(kinds[0], 0), per = 8 / probe.bits, raw = new Uint8Array(probe.N), i;
+  // `k` is the step of the tumble the readings were taken at: it picks the mask.
+  function symbolsToPacket(sym, kinds, hint, k) {
+    var probe = spec(kinds[0], 0), per = 8 / probe.bits, raw = new Uint8Array(probe.N), i, MASK = maskFor(k || 0);
     for (i = 0; i < probe.N; i++) {
       var v = 0;
       for (var b = 0; b < per; b++) v = (v << probe.bits) | sym[i * per + b];
@@ -1250,7 +1261,7 @@ details.settings .field{margin-top:12px}
       if (c.colour) { rgbHome = new Float32Array(n * 3); rgbSpot = new Float32Array(n * 12); for (i = 0; i < n * 3; i++) rgbHome[i] = M.rgbHome[i] * inv; for (i = 0; i < n * 12; i++) rgbSpot[i] = M.rgbSpot[i] * inv; }
     }
     function take(kinds, margin) {
-      var pk = symbolsToPacket(sym, kinds, self.levelHint);
+      var pk = symbolsToPacket(sym, kinds, self.levelHint, k);
       if (!pk || frameOf(pk.bytes) % F.STEPS !== k) return false;
       out.packets.push(pk.bytes); out.kinds.push(pk.kind); out.fixedDots += pk.fixedDots; out.margin = margin; out.level = pk.level;
       self.levelHint = pk.level; out.bits = sym.slice();
@@ -1448,9 +1459,9 @@ details.settings .field{margin-top:12px}
 
   // ================= MAKE =================
   var make = {
-    mode: 'text', sender: null, fps: 8, palette: 'pollen', hold: true,
+    mode: 'text', sender: null, fps: 8, palette: 'pollen', hold: false,
     position: true, colourOn: true, level: 1, prevDir: null, curDir: null, pos: true, colours: [[255, 90, 95], [255, 210, 63], [69, 255, 182], [77, 168, 255]],
-    t0: 0, idx: -1, prev: null, cur: null, mix: 1, step: 0.5, turb: reduceMotion ? 0 : 0.6, soft: 0.6, size: 1, dust: 1, dustGlow: 0.6, fade: 0.35, dustStyle: 'ink', dustWord: 'pollen', fill: true, fillAmt: 1, fillFall: 2, time: 0, seqNow: 0,
+    t0: 0, idx: -1, prev: null, cur: null, mix: 1, step: 0.5, turb: reduceMotion ? 0 : 0.6, soft: 0.6, size: 1, dust: 1, dustGlow: 0.6, fade: 0.35, dustStyle: 'ink', dustWord: 'pollen', fill: true, fillAmt: 1, fillFall: 2, fillDim: 0, fillShrink: 0, time: 0, seqNow: 0,
     imgSource: null, imgFile: null, imgBytes: null, imgType: 2, large: false
   };
   var pcanvas = $('pattern'), pctx = pcanvas.getContext('2d');
@@ -1755,7 +1766,7 @@ details.settings .field{margin-top:12px}
   var DG = 0.085, zHead = new Int32Array(1), zW = 0, zH = 0, zNext = new Int32Array(F.DOTS + SMAX), zX = new Float32Array(F.DOTS + SMAX), zY = new Float32Array(F.DOTS + SMAX);
   function drawDecoys(ctx, U, c, st, cols, posOn, r0, sprites, csp, X, Y, cur, mix) {
     var now = st.time, i, j, out = [0, 0], tt = now * 0.0004, T = st.turb || 0, SH = F.POS_SHIFT, D = P.DIRS;
-    var R = 1.3 * Math.sqrt(EX * EX + EY * EY), S3 = shellFor(R, st.fillFall == null ? 2 : st.fillFall), n = S3.n, amt = Math.round((st.fillAmt == null ? 1 : st.fillAmt) * 100), mode = (cols ? 'c' : '') + (posOn ? 'p' : '');
+    var R = 1.3 * Math.sqrt(EX * EX + EY * EY), S3 = shellFor(R, st.fillFall == null ? 2 : st.fillFall), n = S3.n, amt = Math.round((st.fillAmt == null ? 1 : st.fillAmt) * 100), mode = (cols ? 'c' : '') + (posOn ? 'p' : ''), dimP = st.fillDim || 0, shrinkP = st.fillShrink || 0;
     if ((st === make && make.idx !== S3.lastIdx) || mode !== S3.mode) { // a new frame: every stand-in takes a new random colour and shift
       S3.lastIdx = st === make ? make.idx : S3.lastIdx; S3.mode = mode;
       for (i = 0; i < n; i++) {
@@ -1793,6 +1804,14 @@ details.settings .field{margin-top:12px}
       var show = Math.min((Math.sqrt(nearD) - 0.062) / 0.02, (Math.sqrt(nearS) - 0.046) / 0.016);
       if (show <= 0.03) continue;
       if (show > 1) show = 1;
+      // Past the cloud's edge a stand-in can also grow dimmer and smaller with distance, each by its own setting.
+      // Dimming follows 1 / distance^p like the thinning (p = 2 is how light fades). Shrinking with p = 1 is how
+      // things look to the eye: twice as far, half the size.
+      var far = (x * x + y * y) / 1.5625, small = 1; // 1.5625 = 1.25 squared: the cloud's edge
+      if (far > 1) {
+        if (shrinkP > 0) small = Math.max(0.25, Math.pow(far, -shrinkP / 2));
+        if (dimP > 0) show *= Math.max(0.05, Math.pow(far, -dimP / 2));
+      }
       if (nd < zX.length) { zX[nd] = x; zY[nd] = y; g = cx * zH + cy; zNext[nd] = zHead[g]; zHead[g] = nd; nd++; }
       var pk = S3.pk[i], qk = S3.ck[i], d0 = S3.pd[i], d1 = S3.cd[i];
       if (d0 || d1) {
@@ -1801,7 +1820,7 @@ details.settings .field{margin-top:12px}
       }
       var lv = (pk === 1 ? 0 : 1) * (1 - mix) + (qk === 1 ? 0 : 1) * mix;
       if (lv <= 0.02) continue;
-      var depth = 0.82 + 0.2 * (S3.y[i] * sb + z1 * cb) / R, r = r0 * (0.3 + 0.7 * lv) * depth * HALO, u = c + U * x, v = c + U * y;
+      var depth = 0.82 + 0.2 * (S3.y[i] * sb + z1 * cb) / R, r = r0 * (0.3 + 0.7 * lv) * depth * small * HALO, u = c + U * x, v = c + U * y;
       if (cols) {
         var was = csp[pk >= 4 ? pk - 4 : i & 3], is = csp[qk >= 4 ? qk - 4 : i & 3];
         if (was !== is && mix < 1) { ctx.globalAlpha = show * (1 - mix); ctx.drawImage(was, u - r, v - r, r * 2, r * 2); ctx.globalAlpha = show * mix; ctx.drawImage(is, u - r, v - r, r * 2, r * 2); }
@@ -2150,13 +2169,23 @@ details.settings .field{margin-top:12px}
   $('dustWord').addEventListener('input', function () { make.dustWord = this.value; });
   $('fillStage').checked = make.fill;
   $('fillStage').addEventListener('change', function () { make.fill = this.checked; });
-  // How fast the stand-in dots thin out. The slider runs from 0 (even) through 2 (the way light fades) to 4 (close to the data).
-  function showFall() { var p = make.fillFall; $('fillFall').value = Math.round(p * 25); $('fillFallVal').textContent = p < 0.05 ? 'even' : Math.abs(p - 2) < 0.05 ? 'like light' : p < 2 ? 'slower than light' : 'faster than light'; }
-  $('fillFall').addEventListener('input', function () { make.fillFall = +this.value / 25; showFall(); });
-  showFall();
+  // Three sliders say what happens to stand-in dots as they get further from the data: fewer, dimmer, smaller.
+  // Each row: slider id, the setting it drives, the slider's top value in that setting, and how to name the value.
+  function lightWord(p) { return p < 0.05 ? 'even' : Math.abs(p - 2) < 0.05 ? 'like light' : p < 2 ? 'slower than light' : 'faster than light'; }
+  var FAR = [
+    ['fillFall', 'fillFall', 4, lightWord],
+    ['fillDim', 'fillDim', 4, function (p) { return p < 0.05 ? 'off' : lightWord(p); }],
+    ['fillShrink', 'fillShrink', 2, function (p) { return p < 0.03 ? 'off' : Math.abs(p - 1) < 0.03 ? 'as the eye sees' : p < 1 ? 'gentle' : 'strong'; }]
+  ], FAR_START = {};
+  function showFar(d) { $(d[0]).value = Math.round(make[d[1]] / d[2] * 100); $(d[0] + 'Val').textContent = d[3](make[d[1]]); }
+  FAR.forEach(function (d) {
+    FAR_START[d[1]] = make[d[1]];
+    $(d[0]).addEventListener('input', function () { make[d[1]] = +this.value / 100 * d[2]; showFar(d); });
+    showFar(d);
+  });
   $('btnLookReset').addEventListener('click', function () {
     LOOK.forEach(function (d) { make[d[1]] = LOOK_START[d[1]]; $(d[0]).value = Math.round(make[d[1]] * d[2]); $(d[0] + 'Val').textContent = $(d[0]).value; });
-    make.fillFall = 2; showFall();
+    FAR.forEach(function (d) { make[d[1]] = FAR_START[d[1]]; showFar(d); });
   });
   $('hold').addEventListener('change', function () { make.hold = this.checked; make.cur = null; make.curDir = null; make.idx = -1; make.t0 = performance.now(); updateFacts(); });
   // Full screen: the stage covers the whole screen and the art fills it. Where the browser allows, the page's own
@@ -2193,7 +2222,7 @@ details.settings .field{margin-top:12px}
   $('btnSavePng').addEventListener('click', function () {
     if (!downloads || !make.cur) return;
     var c = document.createElement('canvas'); c.width = 1400; c.height = 1400;
-    drawPattern(c.getContext('2d'), 1400, { step: make.step, turb: make.turb, soft: make.soft, size: make.size, dust: make.dust, dustGlow: make.dustGlow, dustStyle: make.dustStyle === 'galaxy' ? 'galaxy' : 'drift', fill: make.fill, fillAmt: make.fillAmt, fillFall: make.fillFall, colours: make.active, pos: make.pos, prevDir: make.curDir, curDir: make.curDir, time: make.time, palette: make.palette, mix: 1, prev: make.cur, cur: make.cur });
+    drawPattern(c.getContext('2d'), 1400, { step: make.step, turb: make.turb, soft: make.soft, size: make.size, dust: make.dust, dustGlow: make.dustGlow, dustStyle: make.dustStyle === 'galaxy' ? 'galaxy' : 'drift', fill: make.fill, fillAmt: make.fillAmt, fillFall: make.fillFall, fillDim: make.fillDim, fillShrink: make.fillShrink, colours: make.active, pos: make.pos, prevDir: make.curDir, curDir: make.curDir, time: make.time, palette: make.palette, mix: 1, prev: make.cur, cur: make.cur });
     c.toBlob(function (blob) {
       downloads.save({ filename: 'pollen-pattern.png', data: blob }).then(function () { note($('saveNote'), 'Saved.'); })
         .catch(function (err) { note($('saveNote'), err && err.code === 'declined' ? '' : 'The picture could not be saved here.'); });

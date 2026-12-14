@@ -155,11 +155,19 @@
       return (t ^ (t >>> 14)) >>> 0;
     };
   }
-  var MASK = (function () {
-    var r = rng(0x504F4C4E), m = new Uint8Array(192);
+  // The scrambling mask. Every step of the tumble has its own, so the same bytes look different in every frame.
+  // That is what keeps a short message, which fits in one frame and is simply sent again and again, from showing
+  // the same picture each time. The scanner knows which step it is looking at, so it knows which mask to take off.
+  var MASKS = new Array(F.STEPS);
+  function maskFor(k) {
+    k = ((k % F.STEPS) + F.STEPS) % F.STEPS | 0;
+    var m = MASKS[k];
+    if (m) return m;
+    var r = rng((0x504F4C4E ^ Math.imul(k + 1, 0x9E3779B1)) >>> 0);
+    m = MASKS[k] = new Uint8Array(192);
     for (var i = 0; i < 192; i++) m[i] = (r() >>> 13) & 255;
     return m;
-  })();
+  }
 
   // ---------- The particle cloud ----------
   // Particles fill a lumpy volume. Positions are kept as whole numbers (scale Q), and every step
@@ -335,7 +343,7 @@
   };
   // Frame number `idx`: the tumble step, and for each layer one value per data dot (0 or 1, or 0 to 3).
   Sender.prototype.frame = function (idx) {
-    var n = this.specs.length, layers = [];
+    var n = this.specs.length, layers = [], MASK = maskFor(idx % F.STEPS);
     for (var li = 0; li < n; li++) {
       var sp = this.specs[li], cw = rsEncode(this.packet(idx * n + li, sp), sp), out = new Uint8Array(F.DOTS), per = 8 / sp.bits, mask = (1 << sp.bits) - 1;
       for (var i = 0; i < sp.N; i++) {
@@ -350,8 +358,9 @@
   function frameOf(pk) { var seq = (pk[6] << 16) | (pk[7] << 8) | pk[8]; return (pk[0] & 7) >= 3 ? seq >> 1 : seq; }
   // Turns 768 dot readings back into a checked packet, or null. `kinds` are the layer kinds it may be.
   // The repair strength is not known in advance, so each is tried, the likely one first.
-  function symbolsToPacket(sym, kinds, hint) {
-    var probe = spec(kinds[0], 0), per = 8 / probe.bits, raw = new Uint8Array(probe.N), i;
+  // `k` is the step of the tumble the readings were taken at: it picks the mask.
+  function symbolsToPacket(sym, kinds, hint, k) {
+    var probe = spec(kinds[0], 0), per = 8 / probe.bits, raw = new Uint8Array(probe.N), i, MASK = maskFor(k || 0);
     for (i = 0; i < probe.N; i++) {
       var v = 0;
       for (var b = 0; b < per; b++) v = (v << probe.bits) | sym[i * per + b];
@@ -751,7 +760,7 @@
       if (c.colour) { rgbHome = new Float32Array(n * 3); rgbSpot = new Float32Array(n * 12); for (i = 0; i < n * 3; i++) rgbHome[i] = M.rgbHome[i] * inv; for (i = 0; i < n * 12; i++) rgbSpot[i] = M.rgbSpot[i] * inv; }
     }
     function take(kinds, margin) {
-      var pk = symbolsToPacket(sym, kinds, self.levelHint);
+      var pk = symbolsToPacket(sym, kinds, self.levelHint, k);
       if (!pk || frameOf(pk.bytes) % F.STEPS !== k) return false;
       out.packets.push(pk.bytes); out.kinds.push(pk.kind); out.fixedDots += pk.fixedDots; out.margin = margin; out.level = pk.level;
       self.levelHint = pk.level; out.bits = sym.slice();
