@@ -25,7 +25,7 @@
   var make = {
     mode: 'text', sender: null, fps: 8, palette: 'pollen', hold: false,
     position: true, colourOn: true, level: 1, prevDir: null, curDir: null, pos: true, colours: [[255, 90, 95], [255, 210, 63], [69, 255, 182], [77, 168, 255]],
-    t0: 0, idx: -1, prev: null, cur: null, mix: 1, step: 0.5, turb: reduceMotion ? 0 : 0.6, soft: 0.6, size: 1, dust: 1, dustGlow: 0.6, fade: 0.35, dustStyle: 'ink', dustWord: 'pollen', fill: true, fillAmt: 1, fillFall: 2, fillDim: 0, fillShrink: 0, anchorStyle: 'plain', anchorTint: false, blink: false, blinkLen: 2, blinkPhase: -1, time: 0, seqNow: 0,
+    t0: 0, idx: -1, prev: null, cur: null, mix: 1, step: 0.5, turb: reduceMotion ? 0 : 0.6, soft: 0.6, size: 1, dust: 1, dustGlow: 0.6, fade: 0.35, dustStyle: 'ink', dustWord: 'pollen', fill: true, fillAmt: 1, fillFall: 2, fillDim: 0, fillShrink: 0, anchorStyle: 'plain', anchorTint: false, blink: false, blinkLen: 2, blinkPhase: -1, blinkOwn: false, blinkOwnLen: 2.5, blinkOwnShare: 0.5, time: 0, seqNow: 0,
     imgSource: null, imgFile: null, imgBytes: null, imgType: 2, large: false
   };
   var pcanvas = $('pattern'), pctx = pcanvas.getContext('2d');
@@ -453,7 +453,17 @@
       var show = Math.min((Math.sqrt(nearD) - 0.062) / 0.02, (Math.sqrt(nearS) - 0.046) / 0.016);
       if (show <= 0.03) continue;
       if (show > 1) show = 1;
-      var brs = st.blinkPhase != null && st.blinkPhase >= 0 ? breathAt(st.blinkPhase, lateOf(i + 4099)) : 1; // stand-ins blink with the data dots
+      // When the dots blink, a stand-in either blinks with the data dots, or on its own: at its own pace and its
+      // own moment, showing for a set share of the time. On its own it also picks its new colour and shift itself,
+      // each time it has gone dark, so nothing is seen to change.
+      var brs = 1, own = -1;
+      if (st.blinkPhase != null && st.blinkPhase >= 0) {
+        if (st.blinkOwn) {
+          var pace = (st.blinkOwnLen || 2.5) * 1000 * (0.6 + 0.8 * ((i * 0.7548776662) % 1)), turn = now / pace + (i * 0.569840291) % 1, part2 = (turn - Math.floor(turn)) / (st.blinkOwnShare || 0.5);
+          own = Math.floor(turn);
+          if (part2 < 1) { var up = part2 < 0.3 ? part2 / 0.3 : part2 > 0.7 ? (1 - part2) / 0.3 : 1; brs = up * up * (3 - 2 * up); } else brs = 0;
+        } else brs = breathAt(st.blinkPhase, lateOf(i + 4099));
+      }
       // Past the cloud's edge a stand-in can also grow dimmer and smaller with distance, each by its own setting.
       // Dimming follows 1 / distance^p like the thinning (p = 2 is how light fades). Shrinking with p = 1 is how
       // things look to the eye: twice as far, half the size.
@@ -466,6 +476,10 @@
       if (brs <= 0.004) continue;
       show *= brs; small *= 0.55 + 0.45 * brs;
       var pk = S3.pk[i], qk = S3.ck[i], d0 = S3.pd[i], d1 = S3.cd[i];
+      if (own >= 0) { // blinking on its own: a fixed "random" pick for this dot and this blink of its own
+        var hv = Math.sin(i * 12.9898 + own * 78.233) * 43758.5453, pick = Math.floor((hv - Math.floor(hv)) * 16);
+        pk = qk = cols ? 4 + (pick & 3) : posOn ? 2 : (pick & 3) < 2 ? 2 : 1; d0 = d1 = posOn ? 1 + (pick >> 2) : 0;
+      }
       if (d0 || d1) {
         var sx0 = d0 ? D[d0 - 1][0] : 0, sy0 = d0 ? D[d0 - 1][1] : 0, sx1 = d1 ? D[d1 - 1][0] : 0, sy1 = d1 ? D[d1 - 1][1] : 0;
         x += SH * (sx0 + (sx1 - sx0) * mix); y += SH * (sy0 + (sy1 - sy0) * mix);
@@ -844,7 +858,16 @@
     make.fps = +this.value; $('speedVal').textContent = this.value;
     make.t0 = performance.now() - Math.max(0, make.idx) * framePeriod(); updateFacts(); refitSoon();
   });
-  function showBlink() { $('blink').checked = make.blink; $('blinkLen').value = Math.round(make.blinkLen * 10); $('blinkLenVal').textContent = make.blinkLen.toFixed(1); $('blinkLenBox').hidden = !make.blink; $('speedBox').hidden = make.blink; }
+  function showBlink() {
+    $('blink').checked = make.blink; $('blinkLen').value = Math.round(make.blinkLen * 10); $('blinkLenVal').textContent = make.blinkLen.toFixed(1);
+    $('blinkLenBox').hidden = !make.blink; $('speedBox').hidden = make.blink; $('blinkMore').hidden = !make.blink;
+    $('blinkOwn').value = make.blinkOwn ? 'own' : 'with'; $('blinkOwnBox').hidden = !make.blinkOwn;
+    $('blinkOwnLen').value = Math.round(make.blinkOwnLen * 10); $('blinkOwnLenVal').textContent = make.blinkOwnLen.toFixed(1);
+    $('blinkOwnShare').value = Math.round(make.blinkOwnShare * 100); $('blinkOwnShareVal').textContent = Math.round(make.blinkOwnShare * 100);
+  }
+  $('blinkOwn').addEventListener('change', function () { make.blinkOwn = this.value === 'own'; showBlink(); });
+  $('blinkOwnLen').addEventListener('input', function () { make.blinkOwnLen = +this.value / 10; showBlink(); });
+  $('blinkOwnShare').addEventListener('input', function () { make.blinkOwnShare = +this.value / 100; showBlink(); });
   function blinkChanged() { make.cur = null; make.curDir = null; make.idx = -1; make.t0 = performance.now(); showBlink(); updateFacts(); refitSoon(); }
   $('blink').addEventListener('change', function () { make.blink = this.checked; blinkChanged(); });
   $('blinkLen').addEventListener('input', function () { make.blinkLen = +this.value / 10; blinkChanged(); });

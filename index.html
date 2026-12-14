@@ -213,6 +213,19 @@ input[type="color"]{width:56px;height:46px;padding:2px;border:1px solid var(--li
         <label for="blinkLen">One blink lasts: <span id="blinkLenVal">2.0</span> seconds</label>
         <input type="range" id="blinkLen" min="8" max="40" step="1" value="20">
       </div>
+      <div id="blinkMore" hidden style="display:contents">
+        <div class="field">
+          <label for="blinkOwn">Stand-in dots blink</label>
+          <select id="blinkOwn">
+            <option value="with">With the data dots: the whole stage comes and goes together</option>
+            <option value="own">Each on its own: they twinkle at their own pace, also while the data dots are gone</option>
+          </select>
+        </div>
+        <div id="blinkOwnBox" hidden style="display:contents">
+          <div class="field"><label for="blinkOwnLen">A stand-in's own blink lasts about: <span id="blinkOwnLenVal">2.5</span> seconds</label><input type="range" id="blinkOwnLen" min="5" max="60" step="1" value="25"></div>
+          <div class="field"><label for="blinkOwnShare">Share of that time it is showing: <span id="blinkOwnShareVal">50</span>%</label><input type="range" id="blinkOwnShare" min="15" max="90" step="1" value="50"></div>
+        </div>
+      </div>
       <div class="field" id="paletteBox">
         <span class="label">Colours</span>
         <div class="swatches" role="group" aria-label="Colours">
@@ -406,7 +419,7 @@ details.settings .field{margin-top:12px}
       <li><strong>Full screen.</strong> The stage grows to the shape of the screen. The square with the four anchors stays in the middle, and the dust and stand-in dots carry on to every edge. Tap the screen to bring back the Close button.</li>
       <li><strong>Turbulence.</strong> A slow swirl that stirs the dust. The data dots barely move.</li>
       <li><strong>4 ring anchors</strong> in the corners. The scanner uses them to find the pattern and to undo camera tilt. When colour is on, the middle of each ring shows one of the 4 data colours.</li>
-      <li><strong>Blinking dots.</strong> Each pattern fades in, is held, and fades right out before the next one. The dots do not all start together, so they look like stars coming and going. In the middle of every blink all the dots are at full strength for a moment, and that is when the scanner reads the pattern. Then every dot is gone before the next pattern starts. The cloud keeps turning all the while. It slows as the dots reach full strength, so that it is on the pattern's own step when the scanner reads, and makes up the distance while they fade. One pattern per blink is far slower than the normal 3 to 15 a second, so this suits short messages.</li>
+      <li><strong>Blinking dots.</strong> Each pattern fades in, is held, and fades right out before the next one. The dots do not all start together, so they look like stars coming and going. In the middle of every blink all the dots are at full strength for a moment, and that is when the scanner reads the pattern. Then every dot is gone before the next pattern starts. The cloud keeps turning all the while. It slows as the dots reach full strength, so that it is on the pattern's own step when the scanner reads, and makes up the distance while they fade. One pattern per blink is far slower than the normal 3 to 15 a second, so this suits short messages. The stand-in dots can blink with the data dots, or each on its own: at its own pace and its own moment, so the stage keeps twinkling while the data dots are gone. You set how long a stand-in's own blink lasts and what share of that time it shows.</li>
       <li><strong>Anchor styles.</strong> The anchors can be dressed as a star, a flower or a ring with two moons, and their rings can take a colour from the dots. Every style keeps the three things the scanner looks for: a bright closed ring, a dark gap inside it, and a filled dot in the middle. Whatever is added is the same on opposite sides, so the middle of the shape stays exactly on the anchor's spot.</li>
       <li><strong>Softness and size.</strong> Decoration only.</li>
     </ul>
@@ -1483,7 +1496,7 @@ details.settings .field{margin-top:12px}
   var make = {
     mode: 'text', sender: null, fps: 8, palette: 'pollen', hold: false,
     position: true, colourOn: true, level: 1, prevDir: null, curDir: null, pos: true, colours: [[255, 90, 95], [255, 210, 63], [69, 255, 182], [77, 168, 255]],
-    t0: 0, idx: -1, prev: null, cur: null, mix: 1, step: 0.5, turb: reduceMotion ? 0 : 0.6, soft: 0.6, size: 1, dust: 1, dustGlow: 0.6, fade: 0.35, dustStyle: 'ink', dustWord: 'pollen', fill: true, fillAmt: 1, fillFall: 2, fillDim: 0, fillShrink: 0, anchorStyle: 'plain', anchorTint: false, blink: false, blinkLen: 2, blinkPhase: -1, time: 0, seqNow: 0,
+    t0: 0, idx: -1, prev: null, cur: null, mix: 1, step: 0.5, turb: reduceMotion ? 0 : 0.6, soft: 0.6, size: 1, dust: 1, dustGlow: 0.6, fade: 0.35, dustStyle: 'ink', dustWord: 'pollen', fill: true, fillAmt: 1, fillFall: 2, fillDim: 0, fillShrink: 0, anchorStyle: 'plain', anchorTint: false, blink: false, blinkLen: 2, blinkPhase: -1, blinkOwn: false, blinkOwnLen: 2.5, blinkOwnShare: 0.5, time: 0, seqNow: 0,
     imgSource: null, imgFile: null, imgBytes: null, imgType: 2, large: false
   };
   var pcanvas = $('pattern'), pctx = pcanvas.getContext('2d');
@@ -1911,7 +1924,17 @@ details.settings .field{margin-top:12px}
       var show = Math.min((Math.sqrt(nearD) - 0.062) / 0.02, (Math.sqrt(nearS) - 0.046) / 0.016);
       if (show <= 0.03) continue;
       if (show > 1) show = 1;
-      var brs = st.blinkPhase != null && st.blinkPhase >= 0 ? breathAt(st.blinkPhase, lateOf(i + 4099)) : 1; // stand-ins blink with the data dots
+      // When the dots blink, a stand-in either blinks with the data dots, or on its own: at its own pace and its
+      // own moment, showing for a set share of the time. On its own it also picks its new colour and shift itself,
+      // each time it has gone dark, so nothing is seen to change.
+      var brs = 1, own = -1;
+      if (st.blinkPhase != null && st.blinkPhase >= 0) {
+        if (st.blinkOwn) {
+          var pace = (st.blinkOwnLen || 2.5) * 1000 * (0.6 + 0.8 * ((i * 0.7548776662) % 1)), turn = now / pace + (i * 0.569840291) % 1, part2 = (turn - Math.floor(turn)) / (st.blinkOwnShare || 0.5);
+          own = Math.floor(turn);
+          if (part2 < 1) { var up = part2 < 0.3 ? part2 / 0.3 : part2 > 0.7 ? (1 - part2) / 0.3 : 1; brs = up * up * (3 - 2 * up); } else brs = 0;
+        } else brs = breathAt(st.blinkPhase, lateOf(i + 4099));
+      }
       // Past the cloud's edge a stand-in can also grow dimmer and smaller with distance, each by its own setting.
       // Dimming follows 1 / distance^p like the thinning (p = 2 is how light fades). Shrinking with p = 1 is how
       // things look to the eye: twice as far, half the size.
@@ -1924,6 +1947,10 @@ details.settings .field{margin-top:12px}
       if (brs <= 0.004) continue;
       show *= brs; small *= 0.55 + 0.45 * brs;
       var pk = S3.pk[i], qk = S3.ck[i], d0 = S3.pd[i], d1 = S3.cd[i];
+      if (own >= 0) { // blinking on its own: a fixed "random" pick for this dot and this blink of its own
+        var hv = Math.sin(i * 12.9898 + own * 78.233) * 43758.5453, pick = Math.floor((hv - Math.floor(hv)) * 16);
+        pk = qk = cols ? 4 + (pick & 3) : posOn ? 2 : (pick & 3) < 2 ? 2 : 1; d0 = d1 = posOn ? 1 + (pick >> 2) : 0;
+      }
       if (d0 || d1) {
         var sx0 = d0 ? D[d0 - 1][0] : 0, sy0 = d0 ? D[d0 - 1][1] : 0, sx1 = d1 ? D[d1 - 1][0] : 0, sy1 = d1 ? D[d1 - 1][1] : 0;
         x += SH * (sx0 + (sx1 - sx0) * mix); y += SH * (sy0 + (sy1 - sy0) * mix);
@@ -2302,7 +2329,16 @@ details.settings .field{margin-top:12px}
     make.fps = +this.value; $('speedVal').textContent = this.value;
     make.t0 = performance.now() - Math.max(0, make.idx) * framePeriod(); updateFacts(); refitSoon();
   });
-  function showBlink() { $('blink').checked = make.blink; $('blinkLen').value = Math.round(make.blinkLen * 10); $('blinkLenVal').textContent = make.blinkLen.toFixed(1); $('blinkLenBox').hidden = !make.blink; $('speedBox').hidden = make.blink; }
+  function showBlink() {
+    $('blink').checked = make.blink; $('blinkLen').value = Math.round(make.blinkLen * 10); $('blinkLenVal').textContent = make.blinkLen.toFixed(1);
+    $('blinkLenBox').hidden = !make.blink; $('speedBox').hidden = make.blink; $('blinkMore').hidden = !make.blink;
+    $('blinkOwn').value = make.blinkOwn ? 'own' : 'with'; $('blinkOwnBox').hidden = !make.blinkOwn;
+    $('blinkOwnLen').value = Math.round(make.blinkOwnLen * 10); $('blinkOwnLenVal').textContent = make.blinkOwnLen.toFixed(1);
+    $('blinkOwnShare').value = Math.round(make.blinkOwnShare * 100); $('blinkOwnShareVal').textContent = Math.round(make.blinkOwnShare * 100);
+  }
+  $('blinkOwn').addEventListener('change', function () { make.blinkOwn = this.value === 'own'; showBlink(); });
+  $('blinkOwnLen').addEventListener('input', function () { make.blinkOwnLen = +this.value / 10; showBlink(); });
+  $('blinkOwnShare').addEventListener('input', function () { make.blinkOwnShare = +this.value / 100; showBlink(); });
   function blinkChanged() { make.cur = null; make.curDir = null; make.idx = -1; make.t0 = performance.now(); showBlink(); updateFacts(); refitSoon(); }
   $('blink').addEventListener('change', function () { make.blink = this.checked; blinkChanged(); });
   $('blinkLen').addEventListener('input', function () { make.blinkLen = +this.value / 10; blinkChanged(); });
