@@ -25,7 +25,7 @@
   var make = {
     mode: 'text', sender: null, fps: 8, palette: 'pollen', hold: true,
     position: true, colourOn: true, level: 1, prevDir: null, curDir: null, pos: true, colours: [[255, 90, 95], [255, 210, 63], [69, 255, 182], [77, 168, 255]],
-    t0: 0, idx: -1, prev: null, cur: null, mix: 1, step: 0.5, turb: reduceMotion ? 0 : 0.6, soft: 0.6, size: 1, dust: 1, dustGlow: 0.6, fade: 0.35, dustStyle: 'ink', dustWord: 'pollen', fill: true, fillAmt: 1, time: 0, seqNow: 0,
+    t0: 0, idx: -1, prev: null, cur: null, mix: 1, step: 0.5, turb: reduceMotion ? 0 : 0.6, soft: 0.6, size: 1, dust: 1, dustGlow: 0.6, fade: 0.35, dustStyle: 'ink', dustWord: 'pollen', fill: true, fillAmt: 1, fillFall: 2, time: 0, seqNow: 0,
     imgSource: null, imgFile: null, imgBytes: null, imgType: 2, large: false
   };
   var pcanvas = $('pattern'), pctx = pcanvas.getContext('2d');
@@ -296,24 +296,41 @@
   // particles round the data, turning with exactly the same tumble. So the whole screen is one cloud turning in space,
   // and the data dots are simply its middle. Stand-ins change with every frame like real dots, and fade out wherever
   // they would come too close to a data dot, an anchor or each other.
-  // The shell thins out with distance: each doubling of the distance from the middle holds the same number of dots,
-  // so on screen they are about as dense as the data at the cloud's edge and four times sparser at twice that distance.
-  var SH3 = { n: 0, R: 0 }, SMAX = 6000;
-  function shellFor(R) {
-    if (SH3.n && Math.abs(SH3.R - R) < 0.03) return SH3;
-    var R0 = 1.12, n = Math.min(SMAX, Math.round(2900 * Math.log(R / R0))), i;
-    var x = new Float32Array(n), y = new Float32Array(n), z = new Float32Array(n);
-    for (i = 0; i < n; i++) {
-      var r = R0 * Math.pow(R / R0, Math.random()), h = Math.random() * 2 - 1, a = Math.random() * TAU, w = Math.sqrt(1 - h * h);
-      x[i] = r * w * Math.cos(a); y[i] = r * h; z[i] = r * w * Math.sin(a);
+  // How fast the shell thins out with distance is a setting. On screen, the number of dots in a patch falls as
+  // 1 / distance^p. With p = 2 it falls the way light does: twice as far from the middle, four times sparser.
+  // p = 0 keeps the dots even; a larger p keeps them close to the data. At the cloud's edge they always start out
+  // about as dense as the data.
+  var SH3 = null, SMAX = 9000;
+  function shellFor(R, p) {
+    var i, j;
+    if (SH3 && Math.abs(SH3.R - R) < 0.03 && SH3.p === p) return SH3;
+    if (!SH3) { // each dot keeps its direction and its own random number, so moving the slider slides dots in and out smoothly
+      SH3 = { n: 0, R: 0, p: -1, ux: new Float32Array(SMAX), uy: new Float32Array(SMAX), uz: new Float32Array(SMAX), u: new Float32Array(SMAX),
+        x: new Float32Array(SMAX), y: new Float32Array(SMAX), z: new Float32Array(SMAX),
+        pk: new Uint8Array(SMAX), ck: new Uint8Array(SMAX), pd: new Uint8Array(SMAX), cd: new Uint8Array(SMAX), lastIdx: -2, mode: '' };
+      for (i = 0; i < SMAX; i++) {
+        var h = Math.random() * 2 - 1, a = Math.random() * TAU, w = Math.sqrt(1 - h * h);
+        SH3.ux[i] = w * Math.cos(a); SH3.uy[i] = h; SH3.uz[i] = w * Math.sin(a); SH3.u[i] = Math.random();
+      }
     }
-    SH3 = { n: n, R: R, x: x, y: y, z: z, pk: new Uint8Array(n), ck: new Uint8Array(n), pd: new Uint8Array(n), cd: new Uint8Array(n), lastIdx: -2, mode: '' };
+    // In space the dots are spread as 1 / r^(p + 1), which looks like 1 / distance^p on screen.
+    // First work out how many dots give the wanted density at the cloud's edge (Simpson's rule along the line of sight).
+    var R0 = 1.12, d0 = 1.25, q = 2 - p, Z = Math.sqrt(R * R - d0 * d0), steps = 200, sum = 0;
+    for (j = 0; j <= steps; j++) { var zz = Z * j / steps; sum += (j === 0 || j === steps ? 1 : j % 2 ? 4 : 2) * Math.pow(d0 * d0 + zz * zz, -(p + 1) / 2); }
+    var perUnit = 2 * sum * Z / steps / 3, flat = Math.abs(q) < 0.001, a0 = Math.pow(R0, q), a1 = Math.pow(R, q);
+    var span = flat ? Math.log(R / R0) : (a1 - a0) / q;
+    SH3.n = Math.max(0, Math.min(SMAX, Math.round(4 * Math.PI * (295 / perUnit) * span)));
+    for (i = 0; i < SMAX; i++) {
+      var r = flat ? R0 * Math.pow(R / R0, SH3.u[i]) : Math.pow(a0 + SH3.u[i] * (a1 - a0), 1 / q);
+      SH3.x[i] = r * SH3.ux[i]; SH3.y[i] = r * SH3.uy[i]; SH3.z[i] = r * SH3.uz[i];
+    }
+    SH3.R = R; SH3.p = p;
     return SH3;
   }
   var DG = 0.085, zHead = new Int32Array(1), zW = 0, zH = 0, zNext = new Int32Array(F.DOTS + SMAX), zX = new Float32Array(F.DOTS + SMAX), zY = new Float32Array(F.DOTS + SMAX);
   function drawDecoys(ctx, U, c, st, cols, posOn, r0, sprites, csp, X, Y, cur, mix) {
     var now = st.time, i, j, out = [0, 0], tt = now * 0.0004, T = st.turb || 0, SH = F.POS_SHIFT, D = P.DIRS;
-    var R = 1.3 * Math.sqrt(EX * EX + EY * EY), S3 = shellFor(R), n = S3.n, amt = Math.round((st.fillAmt == null ? 1 : st.fillAmt) * 100), mode = (cols ? 'c' : '') + (posOn ? 'p' : '');
+    var R = 1.3 * Math.sqrt(EX * EX + EY * EY), S3 = shellFor(R, st.fillFall == null ? 2 : st.fillFall), n = S3.n, amt = Math.round((st.fillAmt == null ? 1 : st.fillAmt) * 100), mode = (cols ? 'c' : '') + (posOn ? 'p' : '');
     if ((st === make && make.idx !== S3.lastIdx) || mode !== S3.mode) { // a new frame: every stand-in takes a new random colour and shift
       S3.lastIdx = st === make ? make.idx : S3.lastIdx; S3.mode = mode;
       for (i = 0; i < n; i++) {
@@ -708,8 +725,13 @@
   $('dustWord').addEventListener('input', function () { make.dustWord = this.value; });
   $('fillStage').checked = make.fill;
   $('fillStage').addEventListener('change', function () { make.fill = this.checked; });
+  // How fast the stand-in dots thin out. The slider runs from 0 (even) through 2 (the way light fades) to 4 (close to the data).
+  function showFall() { var p = make.fillFall; $('fillFall').value = Math.round(p * 25); $('fillFallVal').textContent = p < 0.05 ? 'even' : Math.abs(p - 2) < 0.05 ? 'like light' : p < 2 ? 'slower than light' : 'faster than light'; }
+  $('fillFall').addEventListener('input', function () { make.fillFall = +this.value / 25; showFall(); });
+  showFall();
   $('btnLookReset').addEventListener('click', function () {
     LOOK.forEach(function (d) { make[d[1]] = LOOK_START[d[1]]; $(d[0]).value = Math.round(make[d[1]] * d[2]); $(d[0] + 'Val').textContent = $(d[0]).value; });
+    make.fillFall = 2; showFall();
   });
   $('hold').addEventListener('change', function () { make.hold = this.checked; make.cur = null; make.curDir = null; make.idx = -1; make.t0 = performance.now(); updateFacts(); });
   // Full screen: the stage covers the whole screen and the art fills it. Where the browser allows, the page's own
@@ -746,7 +768,7 @@
   $('btnSavePng').addEventListener('click', function () {
     if (!downloads || !make.cur) return;
     var c = document.createElement('canvas'); c.width = 1400; c.height = 1400;
-    drawPattern(c.getContext('2d'), 1400, { step: make.step, turb: make.turb, soft: make.soft, size: make.size, dust: make.dust, dustGlow: make.dustGlow, dustStyle: make.dustStyle === 'galaxy' ? 'galaxy' : 'drift', fill: make.fill, fillAmt: make.fillAmt, colours: make.active, pos: make.pos, prevDir: make.curDir, curDir: make.curDir, time: make.time, palette: make.palette, mix: 1, prev: make.cur, cur: make.cur });
+    drawPattern(c.getContext('2d'), 1400, { step: make.step, turb: make.turb, soft: make.soft, size: make.size, dust: make.dust, dustGlow: make.dustGlow, dustStyle: make.dustStyle === 'galaxy' ? 'galaxy' : 'drift', fill: make.fill, fillAmt: make.fillAmt, fillFall: make.fillFall, colours: make.active, pos: make.pos, prevDir: make.curDir, curDir: make.curDir, time: make.time, palette: make.palette, mix: 1, prev: make.cur, cur: make.cur });
     c.toBlob(function (blob) {
       downloads.save({ filename: 'pollen-pattern.png', data: blob }).then(function () { note($('saveNote'), 'Saved.'); })
         .catch(function (err) { note($('saveNote'), err && err.code === 'declined' ? '' : 'The picture could not be saved here.'); });
