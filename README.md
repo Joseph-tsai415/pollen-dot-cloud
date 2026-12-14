@@ -22,7 +22,7 @@ With one device only, press **Test on this device** in Scan. It reads the patter
 - Reed-Solomon repair bytes fix wrong dots. The repair strength is a setting.
 - A fountain code lets the scanner start at any moment and miss frames freely.
 - Four ring anchors in the corners let the scanner find the pattern and undo camera tilt.
-- Everything else is dust. It carries no data, so it is free to be art. There are five dust styles: Ink, Sketch, Galaxy, Pulse and Drift.
+- Everything else is dust. It carries no data, so it is free to be art. There are three dust styles: Ink, Sketch and Stardust.
 
 The **How it works** tab in the page explains every step, with the numbers.
 

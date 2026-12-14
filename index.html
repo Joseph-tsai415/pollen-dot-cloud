@@ -215,11 +215,9 @@ input[type="color"]{width:56px;height:46px;padding:2px;border:1px solid var(--li
       <div class="field">
         <label for="dustStyle">Dust style</label>
         <select id="dustStyle">
-          <option value="ink">Ink: dust runs in curling streams with trails, over soft clouds of colour</option>
-          <option value="sketch">Sketch: dust draws a word or the picture, then flows away as ink</option>
-          <option value="galaxy">Galaxy: dust forms turning spiral arms</option>
-          <option value="pulse">Pulse: rings of light spread through the dust with every frame</option>
-          <option value="drift">Drift: dust rides the tumbling cloud, the plain look</option>
+          <option value="ink">Ink: dust runs in curling streams that circle the cloud</option>
+          <option value="sketch">Sketch: dust draws a word or the picture, then bursts into ink</option>
+          <option value="stardust">Stardust: one turning galaxy, with soft Milky Way colours</option>
         </select>
       </div>
       <label class="check"><input type="checkbox" id="fillStage" checked> Fill the whole stage with stand-in dots, so the data dots blend in</label>
@@ -381,7 +379,7 @@ details.settings .field{margin-top:12px}
       <li><strong>Colour.</strong> Each data dot is one of 4 colours. That is another 2 bits a dot.</li>
       <li><strong>Brightness.</strong> With position and colour both off, a data dot is simply lit or unlit. That is 1 bit a dot.</li>
       <li><strong>Dust.</strong> Everything else is dust. It carries no data, so it is free to be art. It is kept faint and fine so it cannot be mistaken for data. A few spare particles that sit clear of the data dots light up at random.</li>
-      <li><strong>Dust styles.</strong> Ink runs the dust along curling streams with trails. Sketch gathers it to draw a word or the picture, then lets it flow away. Galaxy turns it in spiral arms. Pulse sends a ring of light through it with every frame. Drift lets it ride the cloud.</li>
+      <li><strong>Dust styles.</strong> Ink runs the dust along curling streams with trails. The streams circle the cloud, as if it were stirring them. Sketch gathers the dust to draw a word or the picture, then lets it burst apart and flow away. Stardust makes the whole stage one turning galaxy: fine specks fill the cloud, spiral arms reach from it to the edges, and all of it turns together with the data, over soft Milky Way colours.</li>
       <li><strong>Stand-in dots.</strong> The cloud does not stop at the data. A wide shell of extra dots surrounds it and turns with the same tumble, so the whole stage is one cloud turning in space. The shell thins out with distance, and you choose how fast. On screen the number of dots falls as 1 / distance<sup>p</sup>. The slider sets p from 0 (even) to 4. In the middle p is 2, which is how light fades: at twice the distance the dots are four times sparser. Close to the data they are always about as dense as the data. Two more sliders make the far dots dimmer and smaller in the same way. Both start switched off. These outer dots look like data dots and change with every frame, but they mean nothing. The scanner never looks at them, because it only reads the spots it has worked out for this step.</li>
       <li><strong>Full screen.</strong> The stage grows to the shape of the screen. The square with the four anchors stays in the middle, and the dust and stand-in dots carry on to every edge. Tap the screen to bring back the Close button.</li>
       <li><strong>Turbulence.</strong> A slow swirl that stirs the dust. The data dots barely move.</li>
@@ -1534,19 +1532,19 @@ details.settings .field{margin-top:12px}
   }
   // ---------- Dust styles ----------
   // Dust carries no data, so it is free to be art. It only has to stay faint and fine next to the data dots,
-  // and clear of the anchors. Five styles:
-  //   drift:  dust rides the tumbling cloud and is stirred by the turbulence (the plain look)
-  //   ink:    dust runs along curling currents and leaves fading trails, over soft clouds of colour
-  //   galaxy: dust forms turning spiral arms
-  //   sketch: dust gathers to draw a word or the picture, holds it, then flows away as ink
-  //   pulse:  dust rides the cloud while rings of light spread out with every frame
+  // and clear of the anchors. Three styles:
+  //   ink:      dust runs along curling currents and leaves fading trails, over soft clouds of colour.
+  //             The currents circle the cloud, as if it were stirring them.
+  //   sketch:   dust gathers to draw a word or the picture, holds it, then bursts apart and flows away as ink
+  //   stardust: one turning galaxy. Fine specks fill the cloud, spiral arms of dust reach out from it to the edges
+  //             of the stage, and everything turns together with the data. Soft Milky Way colours sit behind it.
   var ND = 20000, TINTS = 6, EDGE = F.STAGE; // dust fills the whole stage, out to its edge
   // The stage is a square by default. Shown full screen it is as wide and as tall as the screen, and the art fills all of it.
   // EX and EY: how far the stage reaches from the middle, in pattern units. OX, OY: where the square starts on the canvas.
   var EX = EDGE, EY = EDGE, OX = 0, OY = 0, CW = 0, CH = 0, NA = 9000;
   var dust = { x: new Float32Array(ND), y: new Float32Array(ND), ox: new Float32Array(ND), oy: new Float32Array(ND), life: new Float32Array(ND),
     home: new Uint16Array(ND), rnd: new Float32Array(ND * 3), tx: new Float32Array(ND), ty: new Float32Array(ND),
-    last: 0, dt: 0, layers: {}, rings: [], lastIdx: -1, shapeKey: '', shapeOK: false };
+    last: 0, dt: 0, layers: {}, shapeKey: '', shapeOK: false };
   (function () { for (var i = 0; i < ND; i++) { dust.home[i] = (Math.random() * NS) | 0; dust.rnd[i * 3] = Math.random(); dust.rnd[i * 3 + 1] = Math.random(); dust.rnd[i * 3 + 2] = Math.random(); dust.life[i] = 0; } })();
   // Dust keeps a thin clear ring around each anchor, so the scanner can still pick the anchors out.
   function nearAnchor(x, y, gap) { if (x * x + y * y < 1.4) return false; var ax = Math.abs(x) - 1, ay = Math.abs(y) - 1, g = gap || 0.155; return ax * ax + ay * ay < g * g; }
@@ -1605,7 +1603,7 @@ details.settings .field{margin-top:12px}
     L.last = now;
     return L;
   }
-  // Draws the dust for every style except drift. `pos` already holds where the cloud's particles are.
+  // Draws the dust. `pos` already holds where the cloud's particles are.
   function drawDust(ctx, S, U, c, st, style, glow, dustN) {
     var now = st.time, dt = 0, i, u, v, b, tt = now * 0.0004, T = st.turb || 0, out = [0, 0], rs = Math.max(0.6, 0.003 * U);
     if (now !== dust.last) { dt = Math.min(0.05, Math.max(0, (now - dust.last) / 1000)); dust.last = now; }
@@ -1618,8 +1616,12 @@ details.settings .field{margin-top:12px}
         ctx.fillStyle = hz; ctx.fillRect(hx - 0.8 * U, hy - 0.8 * U, 1.6 * U, 1.6 * U);
       }
       // Where the sketch is in its cycle: flow, gather, hold, then flow again.
-      var pull = 0;
-      if (style === 'sketch' && sketchTargets()) { var cyc = (now / 1000) % 11; pull = cyc < 4.5 ? 0 : cyc < 7 ? (cyc - 4.5) / 2.5 : cyc < 9.6 ? 1 : 0; }
+      // When the hold ends, the drawing bursts outward for a moment before the streams take it.
+      var pull = 0, burst = 0;
+      if (style === 'sketch' && sketchTargets()) {
+        var cyc = (now / 1000) % 11; pull = cyc < 4.5 ? 0 : cyc < 7 ? (cyc - 4.5) / 2.5 : cyc < 9.6 ? 1 : 0;
+        if (cyc >= 9.6 && cyc < 10.5) burst = 1 - (cyc - 9.6) / 0.9;
+      }
       var speed = 0.1 + 0.16 * T, L = dustLayer(now), lx = L.ctx;
       if (dt > 0) {
         for (i = 0; i < NA; i++) {
@@ -1630,8 +1632,12 @@ details.settings .field{margin-top:12px}
           }
           dust.ox[i] = dust.x[i]; dust.oy[i] = dust.y[i];
           streamAt(dust.x[i], dust.y[i], tt, out);
+          // The streams also circle the cloud, strongly beside it and less further out, as if it were stirring them.
+          var qx = dust.x[i], qy = dust.y[i], qr = Math.sqrt(qx * qx + qy * qy), sw = 1.6 / (1 + qr * qr * qr);
+          out[0] -= qy * sw; out[1] += qx * sw;
           var free = 1 - pull;
           dust.x[i] += out[0] * speed * dt * free; dust.y[i] += out[1] * speed * dt * free;
+          if (burst > 0) { dust.x[i] += qx / (qr + 0.05) * burst * 0.9 * dt; dust.y[i] += qy / (qr + 0.05) * burst * 0.9 * dt; }
           if (pull > 0) {
             var k = 1 - Math.exp(-dt * (1.5 + 6 * pull));
             dust.x[i] += (dust.tx[i] - dust.x[i]) * k; dust.y[i] += (dust.ty[i] - dust.y[i]) * k;
@@ -1642,8 +1648,10 @@ details.settings .field{margin-top:12px}
         // The trails must look the same on a fast screen and a slow one, or a fast phone would show brighter dust and be
         // harder to read. So they fade in fixed steps of about a fifteenth of a second, whatever the frame rate, and each
         // new stroke has flat ends, so short strokes drawn often add up to the same as long strokes drawn seldom.
+        var tick = false;
         L.wait = (L.wait || 0) + dt;
         if (L.wait >= 0.066) {
+          tick = true;
           lx.globalCompositeOperation = 'destination-out';
           lx.fillStyle = 'rgba(0,0,0,' + (1 - Math.exp(-L.wait / 0.5)).toFixed(3) + ')';
           lx.fillRect(-OX, -OY, CW, CH);
@@ -1652,80 +1660,90 @@ details.settings .field{margin-top:12px}
         }
         lx.lineWidth = Math.max(1, S / 620); lx.lineCap = 'butt';
         for (b = 0; b < TINTS; b++) {
-          lx.strokeStyle = dustTint(st, b, 0.33);
+          lx.strokeStyle = lx.fillStyle = dustTint(st, b, 0.33);
           lx.beginPath();
+          var still = tick ? new Path2D() : null, lw = lx.lineWidth;
           for (i = b; i < NA; i += TINTS) {
             if (i % 100 >= dustN || dust.life[i] <= 0) continue;
-            lx.moveTo(c + U * dust.ox[i], c + U * dust.oy[i]); lx.lineTo(c + U * dust.x[i], c + U * dust.y[i]);
+            var px0 = c + U * dust.ox[i], py0 = c + U * dust.oy[i], px1 = c + U * dust.x[i], py1 = c + U * dust.y[i];
+            // A particle that is hardly moving (the sketch holding its drawing) leaves no stroke, so it gets a dot.
+            // Dots are only added on the fade steps, so they too look the same at any frame rate.
+            if (Math.abs(px1 - px0) + Math.abs(py1 - py0) < 0.35) { if (still) still.rect(px1 - lw / 2, py1 - lw / 2, lw, lw); continue; }
+            lx.moveTo(px0, py0); lx.lineTo(px1, py1);
           }
           lx.stroke();
+          if (still) lx.fill(still);
         }
       }
       ctx.globalAlpha = 0.75 * glow; ctx.drawImage(L.canvas, -OX, -OY); ctx.globalAlpha = 1;
       return;
     }
-    if (style === 'galaxy') {
-      // Three spiral arms on a tilted disc. The middle turns faster than the rim.
-      var RM = 0.91 * Math.sqrt(EX * EX + EY * EY); // far enough to reach the corners of the stage
-      var ct = Math.cos(1.02), sn = Math.sin(1.02), ph = 0.5 + now * 0.00003, cp = Math.cos(ph), sp = Math.sin(ph), t = now / 1000;
-      for (var pass = 0; pass < 6; pass++) {
-        var arm = pass % 3, far = pass < 3;
-        ctx.fillStyle = dustTint(st, arm * 2, (far ? 0.3 : 0.62) * glow);
-        ctx.beginPath();
-        for (i = arm; i < NA; i += 3) {
-          if (i % 100 >= dustN) continue;
-          var r = 0.1 + RM * Math.sqrt(dust.rnd[i * 3]), ang = arm * 2.0944 + 2.3 * Math.log(r / 0.1) + (dust.rnd[i * 3 + 1] - 0.5) * 0.62 - t * 0.22 / (0.3 + r);
-          var gx = r * Math.cos(ang), gy = r * Math.sin(ang), gz = (dust.rnd[i * 3 + 2] - 0.5) * 0.07;
-          var y2 = gy * ct - gz * sn, z2 = gy * sn + gz * ct;
-          if ((z2 < 0) !== far) continue;
-          u = gx * cp - y2 * sp; v = gx * sp + y2 * cp;
-          if (nearAnchor(u, v)) continue;
-          ctx.rect(c + U * u - rs, c + U * v - rs, rs * 2, rs * 2);
-        }
-        ctx.fill();
+    // stardust
+    var G = starField(), tm = P.tumble(st.step), ca = Math.cos(tm[0]), sa = Math.sin(tm[0]), cb = Math.cos(tm[1]), sb = Math.sin(tm[1]), cg = Math.cos(tm[2]), sg = Math.sin(tm[2]);
+    // Soft colour behind everything: a warm glow in the middle, and patches of blue along each arm with a little
+    // pink and teal, as in photographs of the Milky Way. The patches sit on the disc, so they turn with it.
+    var GLOW = [[0, 0, 0, 0.14, 1.1]], arm, ring, spread = 0.55 * Math.sqrt(G.RD / 2);
+    for (arm = 0; arm < 3; arm++) for (ring = 0; ring < 3; ring++) {
+      var gr = G.RD * [0.45, 0.68, 0.92][ring], ga = arm * 2.0944 + 2.3 * Math.log(gr / 0.3);
+      GLOW.push([gr * Math.cos(ga), gr * Math.sin(ga), ring === 1 && arm !== 1 ? 2 : ring === 2 && arm === 1 ? 3 : 1, 0.13, spread]);
+    }
+    for (b = 0; b < GLOW.length; b++) {
+      var gl = GLOW[b], by = -gl[1] * G.sn, bz = gl[1] * G.ct, bx1 = gl[0] * ca + bz * sa, bz1 = bz * ca - gl[0] * sa, by2 = by * cb - bz1 * sb;
+      var hx2 = c + U * (bx1 * cg - by2 * sg), hy2 = c - U * (bx1 * sg + by2 * cg), rad2 = gl[4] * U;
+      if (hx2 + rad2 < -OX || hx2 - rad2 > CW - OX || hy2 + rad2 < -OY || hy2 - rad2 > CH - OY) continue; // off the stage
+      var hz2 = ctx.createRadialGradient(hx2, hy2, 0, hx2, hy2, rad2);
+      var wsh = b === 0 ? 1 : 0.5; // the middle patch lies right behind the data
+      hz2.addColorStop(0, starTint(st, gl[2], gl[3] * glow, wsh)); hz2.addColorStop(1, starTint(st, gl[2], 0, wsh));
+      ctx.fillStyle = hz2; ctx.fillRect(hx2 - rad2, hy2 - rad2, 2 * rad2, 2 * rad2);
+    }
+    // The specks: four tints, each at three strengths so they can twinkle. One path for each, filled once.
+    var paths = [], twk = reduceMotion ? 0 : now * 0.0012, colData = !!(st === make ? make.active : st.colours);
+    for (b = 0; b < 15; b++) paths.push(new Path2D());
+    for (i = 0; i < NA; i++) {
+      if (i % 100 >= dustN) continue;
+      var a0 = dust.rnd[i * 3], a1 = dust.rnd[i * 3 + 1];
+      if (G.field[i]) { // a loose star: it stays where it is
+        u = (a0 * 2 - 1) * EX; v = (a1 * 2 - 1) * EY;
+      } else { // a speck on the disc: it turns with the cloud
+        var x1 = G.x[i] * ca + G.z[i] * sa, z1 = G.z[i] * ca - G.x[i] * sa, y2 = G.y[i] * cb - z1 * sb;
+        u = x1 * cg - y2 * sg; v = -(x1 * sg + y2 * cg);
+        if (Math.abs(u) > EX || Math.abs(v) > EY) continue;
       }
-      return;
+      var d2 = u * u + v * v;
+      if (d2 < 1.2 || nearAnchor(u, v)) continue; // inside the cloud, its own specks are drawn instead
+      var tw = Math.sin(twk * (0.4 + a1) + a0 * 40), lvl = tw > 0.75 ? 2 : tw > -0.2 ? 1 : 0, rr = lvl === 2 ? rs * 1.7 : rs * 1.25;
+      paths[(colData && d2 < 1.6 ? 4 : G.cls[i]) * 3 + lvl].rect(c + U * u - rr, c + U * v - rr, rr * 2, rr * 2);
     }
-    if (style === 'drift') {
-      // Beyond the cloud, a thin field of dust covers the rest of the stage and sways with the turbulence.
-      ctx.fillStyle = dustTint(st, 0, 0.45 * glow);
-      ctx.beginPath();
-      for (i = 0; i < NA; i += 2) {
-        if (i % 100 >= dustN) continue;
-        u = (dust.rnd[i * 3] * 2 - 1) * EX; v = (dust.rnd[i * 3 + 1] * 2 - 1) * EY;
-        if (u * u + v * v < 1.2) continue; // the cloud's own dust is drawn there
-        streamAt(u, v, tt, out); u += 0.08 * T * out[0]; v += 0.08 * T * out[1];
-        if (nearAnchor(u, v)) continue;
-        ctx.rect(c + U * u - rs, c + U * v - rs, rs * 2, rs * 2);
-      }
-      ctx.fill();
-      return;
+    for (b = 0; b < 15; b++) { ctx.fillStyle = starTint(st, (b / 3) | 0, [0.28, 0.55, 0.95][b % 3] * glow, 0); ctx.fill(paths[b]); }
+  }
+  // Stardust colours: warm white, blue white, pink and teal, as in photographs of the Milky Way.
+  // The fifth is a plain white for specks that sit among the data dots while colour carries data.
+  var STAR_RGB = [[255, 226, 186], [186, 206, 255], [255, 150, 196], [140, 226, 228], [236, 238, 244]], STAR = null;
+  // `wash` (0 to 1) fades a tint toward white. It only applies when colour carries data, and only where the dust is
+  // close to data dots, so it cannot pull a dot toward the wrong colour. Further out the colours stay as they are.
+  function starTint(st, which, alpha, wash) {
+    var k = STAR_RGB[which];
+    if (wash && (st === make ? make.active : st.colours)) { var keep = 1 - 0.7 * wash, add = 178 * wash; k = [Math.round(k[0] * keep + add), Math.round(k[1] * keep + add), Math.round(k[2] * keep + add)]; }
+    return 'rgba(' + k[0] + ',' + k[1] + ',' + k[2] + ',' + alpha.toFixed(3) + ')';
+  }
+  // Where every stardust speck sits, in the cloud's own space, so the tumble that turns the data turns the dust too.
+  // Three in four lie on a thin disc with three spiral arms, tipped a little out of the cloud's level so it is never
+  // seen edge on. The arms are a fixed pattern that turns as a whole, so they never wind up. One in four is a loose star.
+  function starField() {
+    var RD = 1.05 * Math.sqrt(EX * EX + EY * EY), i;
+    if (STAR && Math.abs(STAR.RD - RD) < 0.03) return STAR;
+    if (!STAR) STAR = { RD: 0, ct: Math.cos(0.6), sn: Math.sin(0.6), x: new Float32Array(ND), y: new Float32Array(ND), z: new Float32Array(ND), cls: new Uint8Array(ND), field: new Uint8Array(ND) };
+    for (i = 0; i < ND; i++) {
+      var a0 = dust.rnd[i * 3], a1 = dust.rnd[i * 3 + 1], a2 = dust.rnd[i * 3 + 2], pick = (a2 * 7.3) % 1;
+      if (i % 4 === 3) { STAR.field[i] = 1; STAR.cls[i] = pick < 0.5 ? 1 : pick < 0.82 ? 0 : pick < 0.92 ? 2 : 3; continue; }
+      var arm = i % 3, r = 0.3 + RD * Math.pow(a0, 0.8), loose = i % 16 < 4;
+      var ang = arm * 2.0944 + 2.3 * Math.log(r / 0.3) + (a1 - 0.5) * (loose ? 2.0944 : 0.5), gx = r * Math.cos(ang), gz = r * Math.sin(ang), gy = (a2 - 0.5) * 0.1;
+      STAR.x[i] = gx; STAR.y[i] = gy * STAR.ct - gz * STAR.sn; STAR.z[i] = gy * STAR.sn + gz * STAR.ct;
+      // Warm near the middle, blue further out, with pink patches along the arms and a few teal ones.
+      STAR.cls[i] = !loose && pick < 0.14 ? 2 : pick > 0.94 ? 3 : r < 1.75 ? 0 : 1;
     }
-    // pulse: dust covers the stage, and a ring of light spreads from the middle with every frame.
-    if (st === make && make.idx !== dust.lastIdx) {
-      dust.lastIdx = make.idx;
-      if (make.fps <= 9 || make.idx % 2 === 0) dust.rings.push(now);
-      while (dust.rings.length > 36) dust.rings.shift();
-    }
-    var rings = dust.rings, nr = rings.length, rho = new Float32Array(nr), q;
-    var reach = 1.04 * Math.sqrt(EX * EX + EY * EY);
-    for (q = 0; q < nr; q++) rho[q] = (now - rings[q]) / 1000 * 1.2;
-    for (var cls = 0; cls < 3; cls++) {
-      ctx.fillStyle = dustTint(st, cls * 2, [0.28, 0.6, 0.95][cls] * glow);
-      ctx.beginPath();
-      for (i = 0; i < NA; i++) {
-        if (i % 100 >= dustN) continue;
-        var x0 = (dust.rnd[i * 3] * 2 - 1) * EX, y0 = (dust.rnd[i * 3 + 1] * 2 - 1) * EY, rad = Math.sqrt(x0 * x0 + y0 * y0) + 1e-6, boost = 0;
-        for (q = 0; q < nr; q++) { var dd = (rad - rho[q]) / 0.035, e2 = dd * dd; if (e2 < 9) { var g2 = Math.exp(-e2) * Math.max(0, 1 - rho[q] / reach); if (g2 > boost) boost = g2; } }
-        if ((boost < 0.2 ? 0 : boost < 0.6 ? 1 : 2) !== cls) continue;
-        var push = 1 + 0.03 * boost / rad;
-        u = x0 * push; v = y0 * push;
-        if (nearAnchor(u, v)) continue;
-        var rr = rs * (1 + 0.5 * boost);
-        ctx.rect(c + U * u - rr, c + U * v - rr, rr * 2, rr * 2);
-      }
-      ctx.fill();
-    }
+    STAR.RD = RD;
+    return STAR;
   }
   // ---------- Stand-in dots ----------
   // Dots that look just like data dots but mean nothing. They are the outer part of the same cloud: a wide shell of
@@ -1882,11 +1900,12 @@ details.settings .field{margin-top:12px}
       DX[i] = c + U * x; DY[i] = c + U * y;
     }
     // Dust: every particle that is not a data dot. Kept faint and tiny so it never reads as a lit dot.
-    var style = st.dustStyle || 'drift';
+    var style = st.dustStyle || 'stardust';
     // With brightness alone carrying the data, bright dust is what confuses the reading most, so it is turned down a little.
     drawDust(ctx, S, U, c, st, style, cols || posOn ? glow : glow * 0.6, dustN);
-    for (var pass = 0; pass < 2 && style === 'drift'; pass++) {
-      ctx.fillStyle = 'rgba(255,255,255,' + ((pass ? 0.7 : 0.33) * glow).toFixed(3) + ')';
+    // Stardust: the cloud's own specks, far ones first, in a warm white like the middle of a galaxy.
+    for (var pass = 0; pass < 2 && style === 'stardust'; pass++) {
+      ctx.fillStyle = starTint(st, 0, (pass ? 0.7 : 0.33) * glow, 1);
       ctx.beginPath();
       for (i = 0; i < NS; i++) {
         z = Z[i]; if ((z >= 0) !== !!pass) continue;
@@ -2222,7 +2241,7 @@ details.settings .field{margin-top:12px}
   $('btnSavePng').addEventListener('click', function () {
     if (!downloads || !make.cur) return;
     var c = document.createElement('canvas'); c.width = 1400; c.height = 1400;
-    drawPattern(c.getContext('2d'), 1400, { step: make.step, turb: make.turb, soft: make.soft, size: make.size, dust: make.dust, dustGlow: make.dustGlow, dustStyle: make.dustStyle === 'galaxy' ? 'galaxy' : 'drift', fill: make.fill, fillAmt: make.fillAmt, fillFall: make.fillFall, fillDim: make.fillDim, fillShrink: make.fillShrink, colours: make.active, pos: make.pos, prevDir: make.curDir, curDir: make.curDir, time: make.time, palette: make.palette, mix: 1, prev: make.cur, cur: make.cur });
+    drawPattern(c.getContext('2d'), 1400, { step: make.step, turb: make.turb, soft: make.soft, size: make.size, dust: make.dust, dustGlow: make.dustGlow, dustStyle: 'stardust', fill: make.fill, fillAmt: make.fillAmt, fillFall: make.fillFall, fillDim: make.fillDim, fillShrink: make.fillShrink, colours: make.active, pos: make.pos, prevDir: make.curDir, curDir: make.curDir, time: make.time, palette: make.palette, mix: 1, prev: make.cur, cur: make.cur });
     c.toBlob(function (blob) {
       downloads.save({ filename: 'pollen-pattern.png', data: blob }).then(function () { note($('saveNote'), 'Saved.'); })
         .catch(function (err) { note($('saveNote'), err && err.code === 'declined' ? '' : 'The picture could not be saved here.'); });
