@@ -648,20 +648,37 @@
   // One blink lasts make.blinkLen seconds, so this is far slower than the normal way. It suits short messages.
   function blinking() { return make.blink && !isStatic(); }
   function framePeriod() { return blinking() ? make.blinkLen * 1000 : 1000 / make.fps; } // milliseconds for one pattern
+  // The cloud should keep turning while the dots blink, at about the pace it has in the normal way. But the scanner
+  // can only read a pattern when the cloud is at that pattern's own step of the tumble. So a blinking sender skips
+  // ahead: each blink shows the pattern that is `stride` steps further on, and the cloud turns that far in between.
+  // The stride is an odd number that shares no factor with the number of blocks, so every block still gets its turn.
+  // (A very long message, sent in more than one group, takes one step at a time.)
+  function gcd(a, b) { while (b) { var r = a % b; a = b; b = r; } return a; }
+  function blinkStride() {
+    var s = make.sender, n;
+    if (!s || s.groups > 1) return 1;
+    n = Math.max(3, Math.round(make.fps * make.blinkLen)) | 1;
+    while (gcd(n, s.blocks) > 1) n += 2;
+    return n;
+  }
+  // How far the cloud has turned at a point in the blink, as a share of the stride. It is exactly on the pattern's
+  // step at 0.42, the middle of the moment when every dot is at full strength, and it moves slowly there. It makes
+  // up the distance while the dots are fading and in the dark. The pace changes smoothly, also from blink to blink.
+  function blinkTurn(phase) { var x = phase - 0.42; return x - 0.8 * Math.sin(TAU * x) / TAU; }
   function advance(now) {
-    var stat = isStatic(), blink = blinking(), period = framePeriod(), t = now - make.t0;
-    var idx = stat ? 0 : Math.max(0, Math.floor(t / period)) % 8388608;
+    var stat = isStatic(), blink = blinking(), period = framePeriod(), t = now - make.t0, stride = blink ? blinkStride() : 1;
+    var count = Math.max(0, Math.floor(t / period)), idx = stat ? 0 : (count * stride) % 8388608; // count: which pattern in a row. idx: which frame it shows
     if (idx !== make.idx || !make.cur) {
       var frame = make.sender.frame(idx), st = P.cloudStates(frame, idx);
       clearSpares(st.kind, frame.k);
       make.prev = make.cur || st.kind; make.cur = st.kind; make.prevDir = make.curDir || st.dir; make.curDir = st.dir; make.idx = idx; make.seqNow = idx;
-      $('frameInfo').textContent = stat ? 'one pattern, no changes' : 'frame ' + idx;
+      $('frameInfo').textContent = stat ? 'one pattern, no changes' : blink ? 'blink ' + (count + 1) + ', frame ' + idx : 'frame ' + idx;
     }
-    make.mix = stat || blink || reduceMotion ? 1 : Math.min(1, (t - idx * period) / (period * Math.max(0.05, make.fade)));
-    // The cloud tumbles one step for each frame, smoothly. When blinking it holds still while the dots are showing,
-    // and takes its step in the dark between two blinks, where it cannot be seen.
-    make.step = stat ? 0.5 : (idx % F.STEPS) + (blink ? 0.5 : (t - idx * period) / period);
-    make.blinkPhase = blink ? (t - idx * period) / period : -1; // how far through the blink, 0 to 1
+    var part = (t - count * period) / period; // how far through this pattern, 0 to 1
+    make.mix = stat || blink || reduceMotion ? 1 : Math.min(1, part / Math.max(0.05, make.fade));
+    // The cloud tumbles one step for each frame, smoothly. When blinking it turns a whole stride for each blink.
+    make.step = stat ? 0.5 : (idx % F.STEPS) + (blink ? 0.5 + stride * blinkTurn(part) : part);
+    make.blinkPhase = blink ? part : -1;
     make.time = now;
   }
   function sizePattern() {
