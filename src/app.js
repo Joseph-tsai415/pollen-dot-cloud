@@ -25,7 +25,7 @@
   var make = {
     mode: 'text', sender: null, fps: 8, palette: 'pollen', hold: true,
     position: true, colourOn: true, level: 1, prevDir: null, curDir: null, pos: true, colours: [[255, 90, 95], [255, 210, 63], [69, 255, 182], [77, 168, 255]],
-    t0: 0, idx: -1, prev: null, cur: null, mix: 1, step: 0.5, turb: reduceMotion ? 0 : 0.6, soft: 0.6, size: 1, dust: 1, dustGlow: 0.6, fade: 0.35, time: 0, seqNow: 0,
+    t0: 0, idx: -1, prev: null, cur: null, mix: 1, step: 0.5, turb: reduceMotion ? 0 : 0.6, soft: 0.6, size: 1, dust: 1, dustGlow: 0.6, fade: 0.35, dustStyle: 'ink', dustWord: 'pollen', time: 0, seqNow: 0,
     imgSource: null, imgFile: null, imgBytes: null, imgType: 2, large: false
   };
   var pcanvas = $('pattern'), pctx = pcanvas.getContext('2d');
@@ -96,6 +96,169 @@
     if (key !== colourSprites.key) { colourSprites.key = key; colourSprites.balls = colours.map(function (c) { return ballSprite(c, soft, true); }); }
     return colourSprites.balls;
   }
+  // ---------- Dust styles ----------
+  // Dust carries no data, so it is free to be art. It only has to stay faint and fine next to the data dots,
+  // and clear of the anchors. Five styles:
+  //   drift:  dust rides the tumbling cloud and is stirred by the turbulence (the plain look)
+  //   ink:    dust runs along curling currents and leaves fading trails, over soft clouds of colour
+  //   galaxy: dust forms turning spiral arms
+  //   sketch: dust gathers to draw a word or the picture, holds it, then flows away as ink
+  //   pulse:  dust rides the cloud while rings of light spread out with every frame
+  var ND = 6000, TINTS = 6;
+  var dust = { x: new Float32Array(ND), y: new Float32Array(ND), ox: new Float32Array(ND), oy: new Float32Array(ND), life: new Float32Array(ND),
+    home: new Uint16Array(ND), rnd: new Float32Array(ND * 3), tx: new Float32Array(ND), ty: new Float32Array(ND),
+    last: 0, dt: 0, layers: {}, rings: [], lastIdx: -1, shapeKey: '', shapeOK: false };
+  (function () { for (var i = 0; i < ND; i++) { dust.home[i] = (Math.random() * NS) | 0; dust.rnd[i * 3] = Math.random(); dust.rnd[i * 3 + 1] = Math.random(); dust.rnd[i * 3 + 2] = Math.random(); dust.life[i] = 0; } })();
+  function nearAnchor(x, y) { if (x * x + y * y < 1.2) return false; var ax = Math.abs(x) - 1, ay = Math.abs(y) - 1; return ax * ax + ay * ay < 0.05; }
+  function dustTint(st, b, alpha) {
+    var cols = st === make ? make.active : st.colours || null, c = cols ? cols[b % 4] : palRgb(st.palette, b / TINTS + st.time * 0.00003);
+    // When colour carries data, dust is washed out toward white so it cannot pull a dot toward the wrong colour.
+    if (cols) c = [Math.round(c[0] * 0.3 + 178), Math.round(c[1] * 0.3 + 178), Math.round(c[2] * 0.3 + 178)];
+    return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + alpha.toFixed(3) + ')';
+  }
+  // The same curling current that stirs the cloud. out[0], out[1]: which way dust at (x, y) is carried.
+  function streamAt(x, y, tt, out) {
+    var wx = x + 0.22 * Math.sin(3.1 * y + 1.1 * tt), wy = y + 0.22 * Math.sin(2.7 * x - 0.8 * tt);
+    var ca = Math.cos(2.1 * wx + 1.3 * wy + 0.7 * tt), cb = Math.cos(-1.7 * wx + 2.6 * wy - 0.9 * tt + 1.3), ce = Math.cos(4.3 * wx - 3.1 * wy + 1.3 * tt + 4.1);
+    out[0] = 0.585 * ca + 0.78 * cb - 0.434 * ce; out[1] = -(0.945 * ca - 0.51 * cb + 0.602 * ce);
+  }
+  // The points the dust should gather on to draw the word, or the picture being sent if there is no word.
+  function sketchTargets() {
+    var word = (make.dustWord || '').trim().slice(0, 14), usePic = !word && make.mode === 'image' && make.imgSource;
+    var key = usePic ? 'pic:' + (make.imgBytes ? make.imgBytes.length : 0) : 'w:' + word;
+    if (key === dust.shapeKey) return dust.shapeOK;
+    dust.shapeKey = key; dust.shapeOK = false;
+    var n = 200, cv = document.createElement('canvas'), x = cv.getContext('2d', { willReadFrequently: true }), i;
+    cv.width = cv.height = n;
+    x.fillStyle = '#000'; x.fillRect(0, 0, n, n);
+    if (usePic) {
+      var im = make.imgSource, iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height, s = Math.min(n * 0.86 / iw, n * 0.86 / ih);
+      x.drawImage(im, (n - iw * s) / 2, (n - ih * s) / 2, iw * s, ih * s);
+    } else {
+      if (!word) word = 'pollen';
+      x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle';
+      var size = 120; x.font = '700 ' + size + 'px "Bricolage Grotesque", system-ui, sans-serif';
+      size = Math.min(120, size * n * 0.9 / Math.max(1, x.measureText(word).width));
+      x.font = '700 ' + size + 'px "Bricolage Grotesque", system-ui, sans-serif';
+      x.fillText(word, n / 2, n / 2);
+    }
+    var d = x.getImageData(0, 0, n, n).data, pts = [], wts = [], total = 0;
+    for (i = 0; i < n * n; i++) { var lum = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 765; if (lum > 0.22) { total += lum; pts.push(i); wts.push(total); } }
+    if (pts.length < 40) return false;
+    for (i = 0; i < ND; i++) {
+      var want = Math.random() * total, lo = 0, hi = wts.length - 1;
+      while (lo < hi) { var mid2 = (lo + hi) >> 1; if (wts[mid2] < want) lo = mid2 + 1; else hi = mid2; }
+      var p = pts[lo];
+      dust.tx[i] = ((p % n + Math.random()) / n - 0.5) * 2.05; dust.ty[i] = ((Math.floor(p / n) + Math.random()) / n - 0.5) * 2.05;
+    }
+    return (dust.shapeOK = true);
+  }
+  function dustLayer(S, now) {
+    var L = dust.layers[S];
+    if (!L) { var cv = document.createElement('canvas'); cv.width = cv.height = S; L = dust.layers[S] = { canvas: cv, ctx: cv.getContext('2d'), last: 0 }; }
+    if (now - L.last > 400) L.ctx.clearRect(0, 0, S, S); // stale trails from an earlier view
+    L.last = now;
+    return L;
+  }
+  // Draws the dust for every style except drift. `pos` already holds where the cloud's particles are.
+  function drawDust(ctx, S, U, c, st, style, glow, dustN) {
+    var now = st.time, dt = 0, i, u, v, b, tt = now * 0.0004, T = st.turb || 0, out = [0, 0], rs = Math.max(0.6, 0.003 * U);
+    if (now !== dust.last) { dt = Math.min(0.05, Math.max(0, (now - dust.last) / 1000)); dust.last = now; }
+    if (style === 'ink' || style === 'sketch') {
+      // Soft clouds of colour behind everything.
+      for (b = 0; b < 4; b++) {
+        var hx = c + U * 0.55 * Math.cos(now * 0.00011 * (1 + b * 0.3) + b * 1.7), hy = c + U * 0.5 * Math.sin(now * 0.00009 * (1 + b * 0.2) + b * 2.3);
+        var hz = ctx.createRadialGradient(hx, hy, 0, hx, hy, 0.62 * U);
+        hz.addColorStop(0, dustTint(st, b, 0.07 * glow)); hz.addColorStop(1, dustTint(st, b, 0));
+        ctx.fillStyle = hz; ctx.fillRect(0, 0, S, S);
+      }
+      // Where the sketch is in its cycle: flow, gather, hold, then flow again.
+      var pull = 0;
+      if (style === 'sketch' && sketchTargets()) { var cyc = (now / 1000) % 11; pull = cyc < 4.5 ? 0 : cyc < 7 ? (cyc - 4.5) / 2.5 : cyc < 9.6 ? 1 : 0; }
+      var speed = 0.1 + 0.16 * T, L = dustLayer(S, now), lx = L.ctx;
+      if (dt > 0) {
+        for (i = 0; i < ND; i++) {
+          if (dust.life[i] <= 0) { // start again somewhere inside the cloud
+            var j = (Math.random() * NS) | 0;
+            dust.x[i] = dust.ox[i] = pos.x[j] + (Math.random() - 0.5) * 0.05; dust.y[i] = dust.oy[i] = pos.y[j] + (Math.random() - 0.5) * 0.05;
+            dust.life[i] = 1.5 + 3.5 * Math.random();
+            continue;
+          }
+          dust.ox[i] = dust.x[i]; dust.oy[i] = dust.y[i];
+          streamAt(dust.x[i], dust.y[i], tt, out);
+          var free = 1 - pull;
+          dust.x[i] += out[0] * speed * dt * free; dust.y[i] += out[1] * speed * dt * free;
+          if (pull > 0) {
+            var k = 1 - Math.exp(-dt * (1.5 + 6 * pull));
+            dust.x[i] += (dust.tx[i] - dust.x[i]) * k; dust.y[i] += (dust.ty[i] - dust.y[i]) * k;
+          } else dust.life[i] -= dt;
+          if (dust.x[i] * dust.x[i] + dust.y[i] * dust.y[i] > 1.7 || nearAnchor(dust.x[i], dust.y[i])) dust.life[i] = 0;
+        }
+        // Old trails fade; new strokes are added on top.
+        lx.globalCompositeOperation = 'destination-out';
+        lx.fillStyle = 'rgba(0,0,0,' + (1 - Math.exp(-dt / 0.5)).toFixed(3) + ')';
+        lx.fillRect(0, 0, S, S);
+        lx.globalCompositeOperation = 'source-over';
+        lx.lineWidth = Math.max(1, S / 620); lx.lineCap = 'round';
+        for (b = 0; b < TINTS; b++) {
+          lx.strokeStyle = dustTint(st, b, 0.28);
+          lx.beginPath();
+          for (i = b; i < ND; i += TINTS) {
+            if (i % 100 >= dustN || dust.life[i] <= 0) continue;
+            lx.moveTo(c + U * dust.ox[i], c + U * dust.oy[i]); lx.lineTo(c + U * dust.x[i], c + U * dust.y[i] + 0.01);
+          }
+          lx.stroke();
+        }
+      }
+      ctx.globalAlpha = 0.75 * glow; ctx.drawImage(L.canvas, 0, 0); ctx.globalAlpha = 1;
+      return;
+    }
+    if (style === 'galaxy') {
+      // Three spiral arms on a tilted disc. The middle turns faster than the rim.
+      var ct = Math.cos(1.02), sn = Math.sin(1.02), ph = 0.5 + now * 0.00003, cp = Math.cos(ph), sp = Math.sin(ph), t = now / 1000;
+      for (var pass = 0; pass < 6; pass++) {
+        var arm = pass % 3, far = pass < 3;
+        ctx.fillStyle = dustTint(st, arm * 2, (far ? 0.3 : 0.62) * glow);
+        ctx.beginPath();
+        for (i = arm; i < ND; i += 3) {
+          if (i % 100 >= dustN) continue;
+          var r = 0.1 + 1.12 * Math.sqrt(dust.rnd[i * 3]), ang = arm * 2.0944 + 2.3 * Math.log(r / 0.1) + (dust.rnd[i * 3 + 1] - 0.5) * 0.62 - t * 0.22 / (0.3 + r);
+          var gx = r * Math.cos(ang), gy = r * Math.sin(ang), gz = (dust.rnd[i * 3 + 2] - 0.5) * 0.07;
+          var y2 = gy * ct - gz * sn, z2 = gy * sn + gz * ct;
+          if ((z2 < 0) !== far) continue;
+          u = gx * cp - y2 * sp; v = gx * sp + y2 * cp;
+          if (nearAnchor(u, v)) continue;
+          ctx.rect(c + U * u - rs, c + U * v - rs, rs * 2, rs * 2);
+        }
+        ctx.fill();
+      }
+      return;
+    }
+    // pulse: dust rides the cloud, and a ring of light spreads from the middle with every frame.
+    if (st === make && make.idx !== dust.lastIdx) {
+      dust.lastIdx = make.idx;
+      if (make.fps <= 9 || make.idx % 2 === 0) dust.rings.push(now);
+      while (dust.rings.length > 16) dust.rings.shift();
+    }
+    var rings = dust.rings, nr = rings.length, rho = new Float32Array(nr), q;
+    for (q = 0; q < nr; q++) rho[q] = (now - rings[q]) / 1000 * 0.9;
+    for (var cls = 0; cls < 3; cls++) {
+      ctx.fillStyle = dustTint(st, cls * 2, [0.28, 0.6, 0.95][cls] * glow);
+      ctx.beginPath();
+      for (i = 0; i < ND; i++) {
+        if (i % 100 >= dustN) continue;
+        var hj = dust.home[i], x0 = pos.x[hj], y0 = pos.y[hj], rad = Math.sqrt(x0 * x0 + y0 * y0) + 1e-6, boost = 0;
+        for (q = 0; q < nr; q++) { var dd = (rad - rho[q]) / 0.035, e2 = dd * dd; if (e2 < 9) { var g2 = Math.exp(-e2) * Math.max(0, 1 - rho[q] / 1.4); if (g2 > boost) boost = g2; } }
+        if ((boost < 0.2 ? 0 : boost < 0.6 ? 1 : 2) !== cls) continue;
+        var push = 1 + 0.03 * boost / rad;
+        u = x0 * push; v = y0 * push;
+        if (nearAnchor(u, v)) continue;
+        var rr = rs * (1 + 0.5 * boost);
+        ctx.rect(c + U * u - rr, c + U * v - rr, rr * 2, rr * 2);
+      }
+      ctx.fill();
+    }
+  }
   // Draws one frame of the pattern. S is the canvas size in pixels.
   // st.step is how far the cloud has tumbled. st.prev and st.cur say what each particle is:
   // 0 dust, 1 data dot unlit, 2 data dot lit, 3 spare particle lit, 4 to 7 data dot in colour 0 to 3.
@@ -145,8 +308,10 @@
       }
       DX[i] = c + U * x; DY[i] = c + U * y;
     }
-    // Dust: every particle that is not a data dot, far ones dimmer than near ones. Kept tiny so it never reads as a lit dot.
-    for (var pass = 0; pass < 2; pass++) {
+    // Dust: every particle that is not a data dot. Kept faint and tiny so it never reads as a lit dot.
+    var style = st.dustStyle || 'drift';
+    if (style !== 'drift') drawDust(ctx, S, U, c, st, style, glow, dustN);
+    for (var pass = 0; pass < 2 && style === 'drift'; pass++) {
       ctx.fillStyle = 'rgba(255,255,255,' + ((pass ? 0.7 : 0.33) * glow).toFixed(3) + ')';
       ctx.beginPath();
       for (i = 0; i < NS; i++) {
@@ -421,6 +586,9 @@
     el.value = Math.round(make[d[1]] * d[2]); $(d[0] + 'Val').textContent = el.value;
     el.addEventListener('input', function () { make[d[1]] = this.value / d[2]; $(d[0] + 'Val').textContent = this.value; });
   });
+  $('dustStyle').value = make.dustStyle; $('dustWord').value = make.dustWord; $('dustWordBox').hidden = make.dustStyle !== 'sketch';
+  $('dustStyle').addEventListener('change', function () { make.dustStyle = this.value; $('dustWordBox').hidden = this.value !== 'sketch'; });
+  $('dustWord').addEventListener('input', function () { make.dustWord = this.value; });
   $('btnLookReset').addEventListener('click', function () {
     LOOK.forEach(function (d) { make[d[1]] = LOOK_START[d[1]]; $(d[0]).value = Math.round(make[d[1]] * d[2]); $(d[0] + 'Val').textContent = $(d[0]).value; });
   });
@@ -436,7 +604,7 @@
   $('btnSavePng').addEventListener('click', function () {
     if (!downloads || !make.cur) return;
     var c = document.createElement('canvas'); c.width = 1400; c.height = 1400;
-    drawPattern(c.getContext('2d'), 1400, { step: make.step, turb: make.turb, soft: make.soft, size: make.size, dust: make.dust, dustGlow: make.dustGlow, colours: make.active, pos: make.pos, prevDir: make.curDir, curDir: make.curDir, time: make.time, palette: make.palette, mix: 1, prev: make.cur, cur: make.cur });
+    drawPattern(c.getContext('2d'), 1400, { step: make.step, turb: make.turb, soft: make.soft, size: make.size, dust: make.dust, dustGlow: make.dustGlow, dustStyle: make.dustStyle === 'galaxy' ? 'galaxy' : 'drift', colours: make.active, pos: make.pos, prevDir: make.curDir, curDir: make.curDir, time: make.time, palette: make.palette, mix: 1, prev: make.cur, cur: make.cur });
     c.toBlob(function (blob) {
       downloads.save({ filename: 'pollen-pattern.png', data: blob }).then(function () { note($('saveNote'), 'Saved.'); })
         .catch(function (err) { note($('saveNote'), err && err.code === 'declined' ? '' : 'The picture could not be saved here.'); });

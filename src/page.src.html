@@ -56,7 +56,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 label,.label{font-weight:700;font-size:15px}
 .field{display:flex;flex-direction:column;gap:6px;min-width:0}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-textarea,select{width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface)}
+textarea,select,input[type="text"]{width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface)}
 textarea{resize:vertical;min-height:120px;line-height:1.45}
 input[type="range"]{width:100%;accent-color:var(--accent)}
 input[type="color"]{width:56px;height:46px;padding:2px;border:1px solid var(--line);border-radius:10px;background:var(--surface);cursor:pointer}
@@ -209,6 +209,21 @@ input[type="color"]{width:56px;height:46px;padding:2px;border:1px solid var(--li
       </div>
       <h2>Look</h2>
       <p class="hint">These change the look only, not the message. If the scanner struggles, lower Softness or Fade.</p>
+      <div class="field">
+        <label for="dustStyle">Dust style</label>
+        <select id="dustStyle">
+          <option value="ink">Ink: dust runs in curling streams with trails, over soft clouds of colour</option>
+          <option value="sketch">Sketch: dust draws a word or the picture, then flows away as ink</option>
+          <option value="galaxy">Galaxy: dust forms turning spiral arms</option>
+          <option value="pulse">Pulse: rings of light spread through the dust with every frame</option>
+          <option value="drift">Drift: dust rides the tumbling cloud, the plain look</option>
+        </select>
+      </div>
+      <div class="field" id="dustWordBox" hidden>
+        <label for="dustWord">Word for the dust to draw</label>
+        <input type="text" id="dustWord" maxlength="14" value="pollen" autocomplete="off" spellcheck="false">
+        <p class="hint">Leave it empty while sending a picture, and the dust draws the picture instead.</p>
+      </div>
       <div class="field"><label for="soft">Softness: <span id="softVal">60</span></label><input type="range" id="soft" min="0" max="100" step="1" value="60"></div>
       <div class="field"><label for="psize">Particle size: <span id="psizeVal">100</span>%</label><input type="range" id="psize" min="60" max="120" step="1" value="100"></div>
       <div class="field"><label for="dust">Dust amount: <span id="dustVal">100</span>%</label><input type="range" id="dust" min="0" max="100" step="1" value="100"></div>
@@ -357,8 +372,9 @@ details.settings .field{margin-top:12px}
       <li><strong>Position.</strong> Each data dot sits right, down, left or up of its spot. That is 2 bits a dot.</li>
       <li><strong>Colour.</strong> Each data dot is one of 4 colours. That is another 2 bits a dot.</li>
       <li><strong>Brightness.</strong> With position and colour both off, a data dot is simply lit or unlit. That is 1 bit a dot.</li>
-      <li><strong>Dust.</strong> The other particles are drawn as tiny dim dust, so they cannot be mistaken for data. A few that sit clear of the data dots light up at random.</li>
-      <li><strong>Turbulence.</strong> A slow swirl carries the dust around like smoke. The data dots barely move.</li>
+      <li><strong>Dust.</strong> Everything else is dust. It carries no data, so it is free to be art. It is kept faint and fine so it cannot be mistaken for data. A few spare particles that sit clear of the data dots light up at random.</li>
+      <li><strong>Dust styles.</strong> Ink runs the dust along curling streams with trails. Sketch gathers it to draw a word or the picture, then lets it flow away. Galaxy turns it in spiral arms. Pulse sends a ring of light through it with every frame. Drift lets it ride the cloud.</li>
+      <li><strong>Turbulence.</strong> A slow swirl that stirs the dust. The data dots barely move.</li>
       <li><strong>4 ring anchors</strong> in the corners. The scanner uses them to find the pattern and to undo camera tilt. When colour is on, the middle of each ring shows one of the 4 data colours.</li>
       <li><strong>Softness and size.</strong> Decoration only.</li>
     </ul>
