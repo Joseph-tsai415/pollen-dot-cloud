@@ -17,8 +17,10 @@
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#090E1A;--surface:#121A2C;--ink:#E9EDF5;--muted:#9AA6BA;--line:#26314A;--accent:#FFD23F;--action:#FFD23F;--action-ink:#10192E;--good:#4ADE80;--warn:#FBBF24;color-scheme:dark}}
 :root[data-theme="dark"]{--bg:#090E1A;--surface:#121A2C;--ink:#E9EDF5;--muted:#9AA6BA;--line:#26314A;--accent:#FFD23F;--action:#FFD23F;--action-ink:#10192E;--good:#4ADE80;--warn:#FBBF24;color-scheme:dark}
 *{box-sizing:border-box}
-html,body{margin:0}
-body{background:var(--bg);color:var(--ink);font:400 17px/1.55 var(--body);-webkit-text-size-adjust:100%}
+html,body{margin:0;height:100%}
+/* The page is exactly as tall as the window and never scrolls as a whole. Where a part is longer than its space
+   (the settings, the readings, the explanation), that part scrolls inside its own frame, without a scroll bar. */
+body{background:var(--bg);color:var(--ink);font:400 17px/1.55 var(--body);-webkit-text-size-adjust:100%;display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
 h1,h2,h3{font-family:var(--display);text-wrap:balance;line-height:1.2;margin:0}
 button,input,select,textarea{font:inherit;color:inherit}
 :focus-visible{outline:3px solid var(--accent);outline-offset:2px}
@@ -29,13 +31,16 @@ button,input,select,textarea{font:inherit;color:inherit}
 <body>
 
 <style>
-.wrap{max-width:1080px;margin:0 auto;padding:0 16px 56px}
-.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px 6px;max-width:1080px;margin:0 auto}
+.wrap{max-width:1080px;width:100%;box-sizing:border-box;margin:0 auto;padding:0 16px 12px;flex:1;min-height:0;display:flex;flex-direction:column}
+.view{flex:1;min-height:0;overflow-y:auto;scrollbar-width:none;-ms-overflow-style:none;position:relative}
+.view::-webkit-scrollbar,.tabs::-webkit-scrollbar,.panel::-webkit-scrollbar{display:none}
+.top{flex:none;width:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px 6px;max-width:1080px;margin:0 auto}
 .brand{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .mark{display:flex;align-items:center;gap:10px;font:700 22px/1 var(--display);letter-spacing:-.01em}
 .mark svg{width:28px;height:28px;flex:none}
 .tag{color:var(--muted);font-size:15px}
-.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:8px 0 20px;overflow-x:auto}
+.tabs{flex:none;display:flex;gap:4px;border-bottom:1px solid var(--line);margin:8px 0 14px;overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none}
+@media (max-width:430px){.tabs{gap:0}.tabs a{padding:11px 10px;font-size:16px}}
 .tabs a{padding:12px 14px;color:var(--muted);text-decoration:none;font-weight:700;border-bottom:3px solid transparent;margin-bottom:-1px;white-space:nowrap}
 .tabs a[aria-current="page"]{color:var(--ink);border-bottom-color:var(--accent)}
 .cols{display:grid;gap:24px;grid-template-columns:minmax(0,1fr)}
@@ -94,12 +99,18 @@ input[type="color"]{width:56px;height:46px;padding:2px;border:1px solid var(--li
 .stage.large .stage-close{transition:opacity .3s}
 .stage.large.quiet .stage-close{opacity:0;pointer-events:none}
 .stage.large.quiet .stage-close:focus-visible{opacity:1;pointer-events:auto}
-/* On a wide screen the pattern stays in view and the settings scroll in their own frame beside it.
-   Both are sized to fit the window below the page header (--make-top is measured by the script). */
+/* Make: the pattern and the settings share the window and neither is cut off. On a narrow screen the pattern is on top
+   and the settings scroll in a frame below it. On a wide screen they sit side by side. The script measures the space
+   and sets --stage-max, the largest the pattern may be. Children of the settings frame must not shrink to fit it. */
+#view-make{overflow:hidden}
+#view-make .cols{height:100%;grid-template-rows:auto minmax(0,1fr);gap:12px}
+#view-make .stage:not(.large){width:min(100%,var(--stage-max,320px));margin-inline:auto}
+#view-make .stage-meta{margin-top:8px}
+#view-make .panel{position:relative;min-height:0;overflow-y:auto;scrollbar-width:none;-ms-overflow-style:none;padding:2px 2px 40px;-webkit-mask-image:linear-gradient(#000 calc(100% - 34px),transparent);mask-image:linear-gradient(#000 calc(100% - 34px),transparent)}
+#view-make .panel>*{flex-shrink:0}
 @media (min-width:860px){
-#view-make .cols>div:first-child{position:sticky;top:12px;z-index:1}
-#view-make .stage:not(.large){max-width:max(240px,calc(100vh - var(--make-top,129px) - 72px));max-width:max(240px,calc(100dvh - var(--make-top,129px) - 72px));margin-inline:auto}
-#view-make .panel{position:sticky;top:12px;max-height:max(280px,calc(100vh - var(--make-top,129px) - 12px));max-height:max(280px,calc(100dvh - var(--make-top,129px) - 12px));overflow-y:auto;scrollbar-gutter:stable;padding:2px 12px 16px 2px}
+#view-make .cols{grid-template-rows:minmax(0,1fr);gap:24px}
+#view-make .panel{height:100%;box-sizing:border-box}
 }
 .stage-close{position:absolute;top:12px;right:12px;background:#FFFFFF;color:#0A1020;border:0;border-radius:999px;padding:8px 16px;font-weight:700;cursor:pointer}
 .stage-meta{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:10px}
@@ -410,7 +421,8 @@ details.settings .field{margin-top:12px}
 </style>
 <!-- ============ USER ============ -->
 <style>
-.ustage{position:relative;background:var(--stage);color:#FFFFFF;border-radius:18px;overflow:hidden;height:clamp(420px,calc(100vh - var(--make-top,129px) - 28px),920px);height:clamp(420px,calc(100dvh - var(--make-top,129px) - 28px),920px)}
+#view-user{overflow:hidden}
+.ustage{position:relative;background:var(--stage);color:#FFFFFF;border-radius:18px;overflow:hidden;height:100%}
 .ustage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 .ugrid{position:absolute;inset:0;transition:opacity .9s;pointer-events:none}
 .ugrid.gone{opacity:0}
@@ -2250,9 +2262,13 @@ details.settings .field{margin-top:12px}
     make.time = now;
   }
   function sizePattern() {
-    // Where the Make view starts on the page. The wide layout uses it to fit the pattern and the settings in the window.
-    var cols = document.querySelector('#view-make .cols');
-    if (cols && cols.offsetParent && !make.large) document.documentElement.style.setProperty('--make-top', Math.round(cols.getBoundingClientRect().top + (window.scrollY || 0)) + 'px');
+    // How large the pattern may be so that it and the settings both fit the window: on a wide screen all the height
+    // of the view less the line under the pattern, and on a narrow one a little under half of it.
+    var mv = $('view-make');
+    if (mv.clientHeight && !make.large) {
+      var wideView = window.matchMedia && matchMedia('(min-width:860px)').matches, room = mv.clientHeight - 54;
+      document.documentElement.style.setProperty('--stage-max', Math.max(150, Math.round(wideView ? room : room * 0.5)) + 'px');
+    }
     var cw = pcanvas.clientWidth || 360, ch = make.large ? pcanvas.clientHeight || cw : cw, dpr = Math.min(window.devicePixelRatio || 1, 3);
     // Keep the square between 360 and 1080 pixels. A full screen is held to about a million pixels so it stays smooth.
     var lo = Math.min(cw, ch), hi = Math.max(cw, ch), k = Math.min(Math.max(dpr, 360 / lo), 1080 / lo, Math.max(360 / lo, Math.sqrt(1.05e6 / (lo * hi))));
