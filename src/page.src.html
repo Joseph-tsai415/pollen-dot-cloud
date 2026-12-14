@@ -222,6 +222,13 @@ input[type="color"]{width:56px;height:46px;padding:2px;border:1px solid var(--li
           </select>
         </div>
         <div id="blinkOwnBox" hidden style="display:contents">
+          <div class="field">
+            <label for="blinkJoin">Between blinks the data dots</label>
+            <select id="blinkJoin">
+              <option value="join">Become decoration: they twinkle like the stand-in dots</option>
+              <option value="gone">Are gone: only the stand-in dots twinkle</option>
+            </select>
+          </div>
           <div class="field"><label for="blinkOwnLen">A stand-in's own blink lasts about: <span id="blinkOwnLenVal">2.5</span> seconds</label><input type="range" id="blinkOwnLen" min="5" max="60" step="1" value="25"></div>
           <div class="field"><label for="blinkOwnShare">Share of that time it is showing: <span id="blinkOwnShareVal">50</span>%</label><input type="range" id="blinkOwnShare" min="15" max="90" step="1" value="50"></div>
         </div>
@@ -419,7 +426,7 @@ details.settings .field{margin-top:12px}
       <li><strong>Full screen.</strong> The stage grows to the shape of the screen. The square with the four anchors stays in the middle, and the dust and stand-in dots carry on to every edge. Tap the screen to bring back the Close button.</li>
       <li><strong>Turbulence.</strong> A slow swirl that stirs the dust. The data dots barely move.</li>
       <li><strong>4 ring anchors</strong> in the corners. The scanner uses them to find the pattern and to undo camera tilt. When colour is on, the middle of each ring shows one of the 4 data colours.</li>
-      <li><strong>Blinking dots.</strong> Each pattern fades in, is held, and fades right out before the next one. The dots do not all start together, so they look like stars coming and going. In the middle of every blink all the dots are at full strength for a moment, and that is when the scanner reads the pattern. Then every dot is gone before the next pattern starts. The cloud keeps turning all the while. It slows as the dots reach full strength, so that it is on the pattern's own step when the scanner reads, and makes up the distance while they fade. One pattern per blink is far slower than the normal 3 to 15 a second, so this suits short messages. The stand-in dots can blink with the data dots, or each on its own: at its own pace and its own moment, so the stage keeps twinkling while the data dots are gone. You set how long a stand-in's own blink lasts and what share of that time it shows.</li>
+      <li><strong>Blinking dots.</strong> Each pattern fades in, is held, and fades right out before the next one. The dots do not all start together, so they look like stars coming and going. In the middle of every blink all the dots are at full strength for a moment, and that is when the scanner reads the pattern. Then every dot is gone before the next pattern starts. The cloud keeps turning all the while. It slows as the dots reach full strength, so that it is on the pattern's own step when the scanner reads, and makes up the distance while they fade. One pattern per blink is far slower than the normal 3 to 15 a second, so this suits short messages. The stand-in dots can blink with the data dots, or each on its own: at its own pace and its own moment, so the stage keeps twinkling while the data dots are gone. You set how long a stand-in's own blink lasts and what share of that time it shows. Between blinks the data dots can be gone, or become decoration too. Then the data is shown early in the blink and briefly, and for the rest of it each data dot may twinkle once more in a colour of its own, like a stand-in dot. Those twinkles mean nothing, and the scanner ignores them because they never pass its checks.</li>
       <li><strong>Anchor styles.</strong> The anchors can be dressed as a star, a flower or a ring with two moons, and their rings can take a colour from the dots. Every style keeps the three things the scanner looks for: a bright closed ring, a dark gap inside it, and a filled dot in the middle. Whatever is added is the same on opposite sides, so the middle of the shape stays exactly on the anchor's spot.</li>
       <li><strong>Softness and size.</strong> Decoration only.</li>
     </ul>

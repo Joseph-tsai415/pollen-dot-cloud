@@ -25,7 +25,7 @@
   var make = {
     mode: 'text', sender: null, fps: 8, palette: 'pollen', hold: false,
     position: true, colourOn: true, level: 1, prevDir: null, curDir: null, pos: true, colours: [[255, 90, 95], [255, 210, 63], [69, 255, 182], [77, 168, 255]],
-    t0: 0, idx: -1, prev: null, cur: null, mix: 1, step: 0.5, turb: reduceMotion ? 0 : 0.6, soft: 0.6, size: 1, dust: 1, dustGlow: 0.6, fade: 0.35, dustStyle: 'ink', dustWord: 'pollen', fill: true, fillAmt: 1, fillFall: 2, fillDim: 0, fillShrink: 0, anchorStyle: 'plain', anchorTint: false, blink: false, blinkLen: 2, blinkPhase: -1, blinkOwn: false, blinkOwnLen: 2.5, blinkOwnShare: 0.5, time: 0, seqNow: 0,
+    t0: 0, idx: -1, prev: null, cur: null, mix: 1, step: 0.5, turb: reduceMotion ? 0 : 0.6, soft: 0.6, size: 1, dust: 1, dustGlow: 0.6, fade: 0.35, dustStyle: 'ink', dustWord: 'pollen', fill: true, fillAmt: 1, fillFall: 2, fillDim: 0, fillShrink: 0, anchorStyle: 'plain', anchorTint: false, blink: false, blinkLen: 2, blinkPhase: -1, blinkOwn: false, blinkOwnLen: 2.5, blinkOwnShare: 0.5, blinkJoin: true, blinkT: null, time: 0, seqNow: 0,
     imgSource: null, imgFile: null, imgBytes: null, imgType: 2, large: false
   };
   var pcanvas = $('pattern'), pctx = pcanvas.getContext('2d');
@@ -462,7 +462,7 @@
           var pace = (st.blinkOwnLen || 2.5) * 1000 * (0.6 + 0.8 * ((i * 0.7548776662) % 1)), turn = now / pace + (i * 0.569840291) % 1, part2 = (turn - Math.floor(turn)) / (st.blinkOwnShare || 0.5);
           own = Math.floor(turn);
           if (part2 < 1) { var up = part2 < 0.3 ? part2 / 0.3 : part2 > 0.7 ? (1 - part2) / 0.3 : 1; brs = up * up * (3 - 2 * up); } else brs = 0;
-        } else brs = breathAt(st.blinkPhase, lateOf(i + 4099));
+        } else { var TB = blinkTiming(st); brs = breathAt(st.blinkPhase, lateOf(i + 4099, TB), TB); }
       }
       // Past the cloud's edge a stand-in can also grow dimmer and smaller with distance, each by its own setting.
       // Dimming follows 1 / distance^p like the thinning (p = 2 is how light fades). Shrinking with p = 1 is how
@@ -495,17 +495,35 @@
     }
     ctx.globalAlpha = 1;
   }
-  // How bright one dot is at a point in the blink (0 gone, 1 full). `phase` runs 0 to 1 through the blink, and `late`
-  // (0 to 0.22) is how long this dot waits before it starts, so the dots do not all come and go together.
-  // Each dot rises, holds and falls within 0.62 of the blink. So from 0.36 to 0.48 every dot is at full strength,
-  // which is when the scanner can read the pattern, and from 0.84 on every dot is gone.
-  function breathAt(phase, late) {
+  // The timing of one blink, as shares of its length:
+  //   late: the longest a dot waits before it starts, so the dots do not all come and go together
+  //   wide: how long one dot takes to rise, hold and fall.  edge: how long the rise takes, and the fall
+  //   mid:  the middle of the moment when every dot is at full strength, which is when the scanner can read
+  // BLINK_PLAIN: the dots take most of the blink and then every one is gone (full from 0.36 to 0.48, gone from 0.84).
+  // BLINK_JOIN:  the data is shown early and briefly (full from 0.22 to 0.32, over by 0.54). That leaves the rest
+  //              of the blink for the data dots to twinkle as decoration, like the stand-in dots.
+  var BLINK_PLAIN = { late: 0.22, wide: 0.62, edge: 0.14, mid: 0.42, join: false }, BLINK_JOIN = { late: 0.12, wide: 0.42, edge: 0.1, mid: 0.27, join: true };
+  function blinkTiming(st) { return st.blinkOwn && st.blinkJoin ? BLINK_JOIN : BLINK_PLAIN; }
+  // How bright one dot is at a point in the blink (0 gone, 1 full). `phase` runs 0 to 1 through the blink.
+  function breathAt(phase, late, T) {
     var t = phase - late, s2;
-    if (t <= 0 || t >= 0.62) return 0;
-    s2 = t < 0.14 ? t / 0.14 : t > 0.48 ? (0.62 - t) / 0.14 : 1;
+    if (t <= 0 || t >= T.wide) return 0;
+    s2 = t < T.edge ? t / T.edge : t > T.wide - T.edge ? (T.wide - t) / T.edge : 1;
     return s2 * s2 * (3 - 2 * s2);
   }
-  function lateOf(i) { return ((i * 0.6180339887) % 1) * 0.22; } // a fixed wait for dot i
+  function lateOf(i, T) { return ((i * 0.6180339887) % 1) * T.late; } // a fixed wait for dot i
+  // A data dot acting as decoration, after it has shown its data: it may light once more, at a moment and for a
+  // length of its own, in a colour of its own, and is dark again before the blink ends. `share` is the chance that
+  // it lights at all in this blink. out[0] is how bright it is now, out[1] which of the 4 colours it shows.
+  function twinkleAt(phase, i, idx, T, share, out) {
+    var hv = Math.sin(i * 12.9898 + idx * 4.1414) * 43758.5453, u1 = hv - Math.floor(hv), u2 = (u1 * 57.31) % 1, u3 = (u1 * 913.7) % 1;
+    out[0] = 0; out[1] = Math.floor(((u1 * 7919.3) % 1) * 4);
+    if (u3 > Math.max(0.15, share)) return;
+    var from = lateOf(i, T) + T.wide + 0.03, room = 0.97 - from, len = room * (0.5 + 0.5 * u2), x = (phase - from - u1 * (room - len)) / len;
+    if (x <= 0 || x >= 1) return;
+    var up = x < 0.3 ? x / 0.3 : x > 0.7 ? (1 - x) / 0.3 : 1;
+    out[0] = up * up * (3 - 2 * up);
+  }
   // Draws one frame of the pattern. S is the size of the square in pixels. W and H are the canvas size when it is not
   // a square (full screen): the square sits in the middle and the art carries on round it.
   // st.step is how far the cloud has tumbled. st.prev and st.cur say what each particle is:
@@ -574,9 +592,9 @@
       }
       ctx.fill();
     }
-    var bp = st.blinkPhase, blinkOn = bp != null && bp >= 0;
+    var bp = st.blinkPhase, blinkOn = bp != null && bp >= 0, BT = blinkTiming(st), joinOn = blinkOn && BT.join, tw = [0, 0];
     // Unlit data dots: a small speck, always the same strength (when blinking, it comes and goes with the rest).
-    ctx.fillStyle = 'rgba(255,255,255,' + (0.32 * (blinkOn ? breathAt(bp, 0.11) : 1)).toFixed(3) + ')';
+    ctx.fillStyle = 'rgba(255,255,255,' + (0.32 * (blinkOn ? breathAt(bp, BT.late / 2, BT) : 1)).toFixed(3) + ')';
     ctx.beginPath();
     for (i = 0; i < NS; i++) {
       if (cur[i] !== 1 && cur[i] !== 2) continue;
@@ -587,13 +605,20 @@
     // Lit particles: data dots at full strength, spares a little fainter.
     var sp = cols ? null : getSprites(st.palette, st.time, soft), csp = cols ? getColourSprites(cols, soft) : null;
     for (i = 0; i < NS; i++) {
-      var lv = LV[i];
-      if (lv <= 0.01) continue;
-      var br = blinkOn ? breathAt(bp, lateOf(i)) : 1; // a blinking dot swells a little as it brightens
+      var lv = LV[i], deco = -1;
+      if (lv <= 0.01 && !(joinOn && cur[i] === 1)) continue;
+      var br = !blinkOn ? 1 : lv > 0.01 ? breathAt(bp, lateOf(i, BT), BT) : 0; // a blinking dot swells a little as it brightens
+      if (br <= 0.004 && joinOn && cur[i] !== 0) {
+        // Its data has been shown. For the rest of the blink it is decoration: it may twinkle once in a colour of
+        // its own. (With brightness alone there are no colours, so it either lights or stays dark.)
+        twinkleAt(bp, i, st.idx || 0, BT, st.blinkOwnShare == null ? 0.5 : st.blinkOwnShare, tw);
+        if (tw[0] > 0.004 && (cols || posOn || tw[1] < 2)) { br = tw[0]; deco = tw[1]; lv = 1; }
+      }
       if (br <= 0.004) continue;
       r = r0 * (0.3 + 0.7 * lv) * P.sizeAt(Z[i]) * PU[i] * HALO * (0.55 + 0.45 * br);
       var al = (lv >= 1 ? 1 : 0.3 + 0.7 * lv) * br;
       if (!cols) { ctx.globalAlpha = al; ctx.drawImage(sp.balls[BK[i]], DX[i] - r, DY[i] - r, r * 2, r * 2); continue; }
+      if (deco >= 0) { ctx.globalAlpha = al; ctx.drawImage(csp[deco], DX[i] - r, DY[i] - r, r * 2, r * 2); continue; }
       // Colour mode: a data dot shows its colour. When it changes colour, the old one fades out as the new one fades in.
       var pk = prev[i], qk = cur[i], spare = csp[bucketOf[i] & 3];
       var was = pk >= 4 ? csp[pk - 4] : pk === 3 ? spare : null, now = qk >= 4 ? csp[qk - 4] : qk === 3 ? spare : null;
@@ -676,9 +701,9 @@
     return n;
   }
   // How far the cloud has turned at a point in the blink, as a share of the stride. It is exactly on the pattern's
-  // step at 0.42, the middle of the moment when every dot is at full strength, and it moves slowly there. It makes
+  // step at the middle of the moment when every dot is at full strength (`mid`), and it moves slowly there. It makes
   // up the distance while the dots are fading and in the dark. The pace changes smoothly, also from blink to blink.
-  function blinkTurn(phase) { var x = phase - 0.42; return x - 0.8 * Math.sin(TAU * x) / TAU; }
+  function blinkTurn(phase, mid) { var x = phase - mid; return x - 0.8 * Math.sin(TAU * x) / TAU; }
   function advance(now) {
     var stat = isStatic(), blink = blinking(), period = framePeriod(), t = now - make.t0, stride = blink ? blinkStride() : 1;
     var count = Math.max(0, Math.floor(t / period)), idx = stat ? 0 : (count * stride) % 8388608; // count: which pattern in a row. idx: which frame it shows
@@ -691,7 +716,7 @@
     var part = (t - count * period) / period; // how far through this pattern, 0 to 1
     make.mix = stat || blink || reduceMotion ? 1 : Math.min(1, part / Math.max(0.05, make.fade));
     // The cloud tumbles one step for each frame, smoothly. When blinking it turns a whole stride for each blink.
-    make.step = stat ? 0.5 : (idx % F.STEPS) + (blink ? 0.5 + stride * blinkTurn(part) : part);
+    make.step = stat ? 0.5 : (idx % F.STEPS) + (blink ? 0.5 + stride * blinkTurn(part, blinkTiming(make).mid) : part);
     make.blinkPhase = blink ? part : -1;
     make.time = now;
   }
@@ -861,11 +886,12 @@
   function showBlink() {
     $('blink').checked = make.blink; $('blinkLen').value = Math.round(make.blinkLen * 10); $('blinkLenVal').textContent = make.blinkLen.toFixed(1);
     $('blinkLenBox').hidden = !make.blink; $('speedBox').hidden = make.blink; $('blinkMore').hidden = !make.blink;
-    $('blinkOwn').value = make.blinkOwn ? 'own' : 'with'; $('blinkOwnBox').hidden = !make.blinkOwn;
+    $('blinkOwn').value = make.blinkOwn ? 'own' : 'with'; $('blinkOwnBox').hidden = !make.blinkOwn; $('blinkJoin').value = make.blinkJoin ? 'join' : 'gone';
     $('blinkOwnLen').value = Math.round(make.blinkOwnLen * 10); $('blinkOwnLenVal').textContent = make.blinkOwnLen.toFixed(1);
     $('blinkOwnShare').value = Math.round(make.blinkOwnShare * 100); $('blinkOwnShareVal').textContent = Math.round(make.blinkOwnShare * 100);
   }
   $('blinkOwn').addEventListener('change', function () { make.blinkOwn = this.value === 'own'; showBlink(); });
+  $('blinkJoin').addEventListener('change', function () { make.blinkJoin = this.value === 'join'; showBlink(); });
   $('blinkOwnLen').addEventListener('input', function () { make.blinkOwnLen = +this.value / 10; showBlink(); });
   $('blinkOwnShare').addEventListener('input', function () { make.blinkOwnShare = +this.value / 100; showBlink(); });
   function blinkChanged() { make.cur = null; make.curDir = null; make.idx = -1; make.t0 = performance.now(); showBlink(); updateFacts(); refitSoon(); }
